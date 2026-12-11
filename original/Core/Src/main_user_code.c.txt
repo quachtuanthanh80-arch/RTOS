@@ -1,0 +1,73 @@
+/* USER CODE BEGIN Includes */
+#include "myI2C.h"
+#include "myI2C_demo.h"
+#include "myI2C_rtos_demo.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include <stdio.h>
+#include <string.h>
+/* USER CODE END Includes */
+
+/* USER CODE BEGIN PV */
+myI2C_HandleTypeDef hi2c1;   /* handle cua thu vien myI2C (doi ten tu I2C_HandleTypeDef) */
+volatile HAL_StatusTypeDef demo_result = HAL_ERROR;
+/* USER CODE END PV */
+
+/* USER CODE BEGIN PFP */
+static void MyI2C1_Init(void);
+/* USER CODE END PFP */
+
+  /* USER CODE BEGIN 2 */
+  if (HAL_RCC_GetPCLK1Freq() != 16000000UL)
+  {
+    Error_Handler();
+  }
+  MyI2C1_Init();
+
+  demo_result = Demo_RunBareMetal();
+  /* Co the dat Breakpoint tai dong duoi de xem myI2C_demo */
+  print_demo_report(demo_result);
+  if (myI2C_demo.pass != 1U)
+  {
+    uart_print("Bare-metal FAIL! Kiem tra lai day AT24C02 truoc khi chay RTOS.\r\n");
+    while (1)
+    {
+      HAL_GPIO_TogglePin(LED_GREEN_GPIO_Port, LED_GREEN_Pin);
+      HAL_Delay(100U);
+    }
+  }
+  uart_print("Bare-metal PASS -> Bat dau FreeRTOS [");
+  uart_print(DemoRtos_ScenarioName());
+  uart_print("]...\r\n");
+  /* USER CODE END 2 */
+
+/* USER CODE BEGIN 4 */
+/**
+  * @brief Khoi tao I2C1 bang thu vien myI2C (giong het MX_I2C1_Init cua CubeMX,
+  *        chi doi HAL_I2C_* -> myI2C_*).
+  */
+static void MyI2C1_Init(void)
+{
+  hi2c1.Instance = I2C1;
+  hi2c1.Init.Timing = 0x30420F13;              /* ~100 kHz voi I2CCLK = PCLK = 16 MHz */
+  hi2c1.Init.OwnAddress1 = 0;
+  hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+  hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+  hi2c1.Init.OwnAddress2 = 0;
+  hi2c1.Init.OwnAddress2Masks = I2C_OA2_NOMASK;
+  hi2c1.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+  hi2c1.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+  if (myI2C_Init(&hi2c1) != HAL_OK)            /* -> goi myI2C_MspInit() trong hal_msp.c */
+  {
+    Error_Handler();
+  }
+  if (myI2CEx_ConfigAnalogFilter(&hi2c1, I2C_ANALOGFILTER_ENABLE) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (myI2CEx_ConfigDigitalFilter(&hi2c1, 0) != HAL_OK)
+  {
+    Error_Handler();
+  }
+}
+/* USER CODE END 4 */

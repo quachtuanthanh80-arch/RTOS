@@ -1,0 +1,166 @@
+/* USER CODE BEGIN Includes */
+#include "myI2C.h"
+#include "myI2C_demo.h"
+#include "myI2C_rtos_demo.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include <stdio.h>
+#include <string.h>
+/* USER CODE END Includes */
+
+/* USER CODE BEGIN PV */
+myI2C_HandleTypeDef hi2c1;   /* handle cua thu vien myI2C (doi ten tu I2C_HandleTypeDef) */
+volatile HAL_StatusTypeDef demo_result = HAL_ERROR;
+/* USER CODE END PV */
+
+/* USER CODE BEGIN PFP */
+static void MyI2C1_Init(void);
+/* USER CODE END PFP */
+
+/* USER CODE BEGIN 0 */
+/* (Bao cao v3 goi print_demo_report/uart_print nhung Phu luc A.4 chua trich 2 ham nay.)
+ * USART2 (PA2/PA3 -> ST-LINK VCP COM3) chi xuat log; du lieu EEPROM di 100% qua I2C1. */
+static void uart_print(const char *s)
+{
+  HAL_UART_Transmit(&huart2, (const uint8_t *)s, (uint16_t)strlen(s), 100U);
+}
+
+static void print_demo_report(HAL_StatusTypeDef res)
+{
+  static const char *const st[4] = {"OK", "ERROR", "BUSY", "TIMEOUT"};
+  char buf[160];
+  uart_print("\r\n=== myI2C Bare-Metal Test ===\r\nScan ACK addr:");
+  for (uint8_t a = 0x08U; a <= 0x77U; ++a)
+  {
+    if (myI2C_demo.ack[a] != 0U)
+    {
+      snprintf(buf, sizeof(buf), " 0x%02X", a);
+      uart_print(buf);
+    }
+  }
+  snprintf(buf, sizeof(buf), "\r\nprobe=%s write=%s read=%s\r\nreceived:",
+           st[myI2C_demo.probe_status & 3U], st[myI2C_demo.write_status & 3U],
+           st[myI2C_demo.read_status & 3U]);
+  uart_print(buf);
+  for (uint8_t i = 0U; i < 8U; ++i)
+  {
+    snprintf(buf, sizeof(buf), " %02X", myI2C_demo.received[i]);
+    uart_print(buf);
+  }
+  snprintf(buf, sizeof(buf),
+           "\r\nnack(0x%02X)=%s(err=0x%02lX) after_err=%s invalid=%s(err=0x%03lX) res=%s\r\n"
+           "RESULT: %s (pass=%u)\r\n",
+           myI2C_demo.absent_addr, st[myI2C_demo.nack_status & 3U],
+           (unsigned long)myI2C_demo.nack_error_code, st[myI2C_demo.after_error_status & 3U],
+           st[myI2C_demo.invalid_status & 3U], (unsigned long)myI2C_demo.invalid_error_code,
+           st[res & 3U], (myI2C_demo.pass != 0U) ? "PASS" : "FAIL", (unsigned)myI2C_demo.pass);
+  uart_print(buf);
+}
+
+static void print_task_stat_line(const char *name, volatile const MyI2C_TaskStats *s)
+{
+  MyI2C_TaskStats snap;
+  taskENTER_CRITICAL();
+  snap.success = s->success;
+  snap.transfer_errors = s->transfer_errors;
+  snap.data_errors = s->data_errors;
+  snap.mutex_timeouts = s->mutex_timeouts;
+  snap.max_mutex_wait_ms = s->max_mutex_wait_ms;
+  snap.max_response_ms = s->max_response_ms;
+  snap.deadline_misses = s->deadline_misses;
+  snap.last_value = s->last_value;
+  taskEXIT_CRITICAL();
+
+  char buf[160];
+  snprintf(buf, sizeof(buf),
+           "%s ok=%lu tx_err=%lu dat_err=%lu mtx_to=%lu wait=%lums resp=%lums miss=%lu val=0x%02X\r\n",
+           name, (unsigned long)snap.success, (unsigned long)snap.transfer_errors,
+           (unsigned long)snap.data_errors, (unsigned long)snap.mutex_timeouts,
+           (unsigned long)snap.max_mutex_wait_ms, (unsigned long)snap.max_response_ms,
+           (unsigned long)snap.deadline_misses, snap.last_value);
+  uart_print(buf);
+}
+/* USER CODE END 0 */
+
+  /* USER CODE BEGIN 2 */
+  /* Kiem tra dung xung nhan I2C1 (I2C1SEL) = 16 MHz de bao ve bus khong vuot toc do. */
+  if (HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_I2C1) != 16000000UL)
+  {
+    Error_Handler();
+  }
+  MyI2C1_Init();
+
+  demo_result = Demo_RunBareMetal();
+  /* Co the dat Breakpoint tai dong duoi de xem myI2C_demo */
+  print_demo_report(demo_result);
+  if (myI2C_demo.pass != 1U)
+  {
+    uart_print("Bare-metal FAIL! Kiem tra lai day AT24C02 truoc khi chay RTOS.\r\n");
+    while (1)
+    {
+      HAL_GPIO_TogglePin(LED_GREEN_GPIO_Port, LED_GREEN_Pin);
+      HAL_Delay(100U);
+    }
+  }
+  uart_print("Bare-metal PASS -> Bat dau FreeRTOS [");
+  uart_print(DemoRtos_ScenarioName());
+  uart_print("]...\r\n");
+  /* USER CODE END 2 */
+
+/* USER CODE BEGIN 4 */
+/**
+  * @brief Khoi tao I2C1 bang thu vien myI2C (giong het MX_I2C1_Init cua CubeMX,
+  *        chi doi HAL_I2C_* -> myI2C_*).
+  */
+static void MyI2C1_Init(void)
+{
+  hi2c1.Instance = I2C1;
+  hi2c1.Init.Timing = DEMO_I2C_TIMING;         /* 100/400 kHz, chon trong myI2C_demo.h */
+  hi2c1.Init.OwnAddress1 = 0;
+  hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+  hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+  hi2c1.Init.OwnAddress2 = 0;
+  hi2c1.Init.OwnAddress2Masks = I2C_OA2_NOMASK;
+  hi2c1.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+  hi2c1.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+  if (myI2C_Init(&hi2c1) != HAL_OK)            /* -> goi myI2C_MspInit() trong hal_msp.c */
+  {
+    Error_Handler();
+  }
+  if (myI2CEx_ConfigAnalogFilter(&hi2c1, I2C_ANALOGFILTER_ENABLE) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (myI2CEx_ConfigDigitalFilter(&hi2c1, 0) != HAL_OK)
+  {
+    Error_Handler();
+  }
+}
+/* USER CODE END 4 */
+
+/* USER CODE BEGIN 5 (trong StartDefaultTask = Task_Log, stack >= 256 words vi snprintf) */
+  vTaskPrioritySet(NULL, tskIDLE_PRIORITY);   /* khong chen ngang cac task test */
+  uint32_t prev_bg = 0U;
+  char line[64];
+  for (;;)
+  {
+    osDelay(2000);
+    const uint32_t cur_bg = DemoRtos_GetBgCounter();
+    uart_print("--- FreeRTOS [");
+    uart_print(DemoRtos_ScenarioName());
+    uart_print("] ---\r\n");
+#if MYI2C_ACTIVE_SCENARIO <= MYI2C_SCENARIO_B_INTERRUPT
+    print_task_stat_line("I2C_A(20ms):", &myI2C_task_stats[0]);
+    print_task_stat_line("I2C_B(50ms):", &myI2C_task_stats[1]);
+    snprintf(line, sizeof(line), "Task_Load  : total=%lu delta_2s=%lu\r\n",
+             (unsigned long)cur_bg, (unsigned long)(cur_bg - prev_bg));
+#else
+    print_task_stat_line("Task_High(5ms) :", &myI2C_task_stats[0]);
+    print_task_stat_line("Task_Low(100ms):", &myI2C_task_stats[1]);
+    snprintf(line, sizeof(line), "Task_Med(15ms) : runs=%lu (+%lu/2s)\r\n",
+             (unsigned long)cur_bg, (unsigned long)(cur_bg - prev_bg));
+#endif
+    uart_print(line);
+    prev_bg = cur_bg;
+  }
+/* USER CODE END 5 */

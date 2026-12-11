@@ -1,0 +1,214 @@
+/* Property test (sinh ngau nhien co seed, in phan vi du nho nhat khi sai).
+ * Bien dich 2 lan: voi code moi (Core/) va voi code goc trong bao cao (-DBUILD_ORIGINAL).
+ * Moi tinh chat ung voi mot loi da gap/da sua (xem README.md). */
+#include "sim.h"
+#include "myI2C_demo.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef BUILD_ORIGINAL
+#define NAME "ORIGINAL"
+#else
+#define NAME "NEW"
+#endif
+
+static uint64_t rng = 0x9E3779B97F4A7C15ULL;
+static uint32_t rnd(uint32_t n)   /* xorshift64*, [0, n) */
+{
+    rng ^= rng >> 12; rng ^= rng << 25; rng ^= rng >> 27;
+    return n ? (uint32_t)((rng * 0x2545F4914F6CDD1DULL) >> 33) % n : 0U;
+}
+
+static int failures;
+#define CHECK(cond, ...) do { if (!(cond)) { ++failures; printf("  FAIL " __VA_ARGS__); printf("\n"); return 0; } } while (0)
+
+/* ---------------------------------------------------------------------------
+ * P1 Demo_MemRead_IT_Wait: ket qua dung voi moi thoi diem/kieu ngat, het han
+ * thi reinit, khong ngu sai thoi gian, khong de lai trang thai cho lan sau.
+ * Bug lien quan: dua tranh ISR hoan tat vs timeout (Hazard 3 trong AUDIT-REPORT),
+ * notification cu danh thuc som, tran pdMS_TO_TICKS.
+ * ------------------------------------------------------------------------- */
+static int it_case(int rtos, uint32_t stale, uint32_t timeout_ms, int never,
+                   uint64_t delay_us, HAL_StatusTypeDef kind)
+{
+    sim_reset(23U, 3000U);
+    for (int i = 0; i < 256; ++i) sim.mem[i] = (uint8_t)rnd(256);
+    sim.rtos = rtos;
+    sim.notify = stale;
+    sim.it_never = never;
+    sim.it_delay_us = delay_us;
+    sim.it_kind = kind;
+    uint8_t buf[8] = {0};
+    const uint64_t t0 = sim.now_us;
+    sim.deadline_us = t0 + (uint64_t)timeout_ms * 1000U;
+
+    HAL_StatusTypeDef r = Demo_MemRead_IT_Wait(0x20U, buf, 8U, timeout_ms);
+    const uint64_t took = sim.now_us - t0;
+
+    const int done_early = !never && delay_us + 1000U < ((uint64_t)timeout_ms - 1U) * 1000U;
+    const int done_late = never || delay_us > ((uint64_t)timeout_ms + 1U) * 1000U;
+    if (done_early) CHECK(r == kind, "it: rtos=%d stale=%u timeout=%u delay=%lluus -> %d, mong %d",
+                          rtos, stale, timeout_ms, (unsigned long long)delay_us, r, kind);
+    if (done_late) CHECK(r == HAL_TIMEOUT, "it: rtos=%d timeout=%u never=%d -> %d, mong TIMEOUT",
+                         rtos, timeout_ms, never, r);
+    if (r == HAL_TIMEOUT) {
+        CHECK(sim.reinit == 1U, "it: TIMEOUT nhung reinit=%u", sim.reinit);
+        CHECK(took + 1000U >= (uint64_t)timeout_ms * 1000U,
+              "it: bao TIMEOUT som (%lluus < %ums)", (unsigned long long)took, timeout_ms);
+    } else {
+        CHECK(sim.reinit == 0U, "it: ket qua %d nhung van reinit", r);
+    }
+    if (r == HAL_OK) CHECK(memcmp(buf, &sim.mem[0x20], 8) == 0, "it: OK nhung du lieu sai");
+    CHECK(sim.null_notify == 0U, "it: ISR notify task NULL");
+    if (rtos) CHECK(sim.zero_tick_waits == 0U, "it: timeout=%u: task quay vong (ulTaskNotifyTake 0 tick)", timeout_ms);
+#ifndef BUILD_ORIGINAL
+    if (rtos) CHECK(sim.notify == 0U, "it: ro ri notification (%u) sau khi tra ve", sim.notify);
+#endif
+
+    /* Callback den tre sau khi ham da tra ve: khong duoc danh thuc ai. */
+    uint32_t gives = sim.notify_gives;
+    myI2C_MemRxCpltCallback(&hi2c1);
+    myI2C_ErrorCallback(&hi2c1);
+    CHECK(sim.notify_gives == gives, "it: callback tre van notify task");
+
+    /* Lan doc ke tiep binh thuong phai OK (khong ro ri trang thai). */
+    sim.it_pending = 0; sim.it_started = 0; sim.it_never = 0;
+    sim.it_delay_us = 400U; sim.it_kind = HAL_OK; sim.reinit = 0U;
+    sim.deadline_us = sim.now_us + 20000U;
+    r = Demo_MemRead_IT_Wait(0x20U, buf, 8U, 20U);
+    CHECK(r == HAL_OK, "it: lan doc sau bi anh huong (%d)", r);
+    return 1;
+}
+
+static void prop_it_wait(void)
+{
+    int n = 0;
+    for (int i = 0; i < 20000; ++i) {
+        uint32_t timeout = 1U + rnd(50U);
+        int never = rnd(5U) == 0U;
+        uint64_t delay = rnd((timeout + 5U) * 1000U);
+        if (!it_case((int)rnd(2U), rnd(3U), timeout, never, delay, rnd(4U) ? HAL_OK : HAL_ERROR)) return;
+        ++n;
+    }
+#ifndef BUILD_ORIGINAL
+    /* Kiem tra tham so bien & nhanh tra ve som (timeout=0, addr>=256, HAL_BUSY). */
+    uint8_t b = 0U;
+    sim_reset(90U, 3000U); sim.rtos = 1;
+    if (Demo_MemRead_IT_Wait(0x20U, &b, 1U, 0U) != HAL_ERROR ||
+        Demo_MemRead_IT_Wait(256U, &b, 1U, 10U) != HAL_ERROR) {
+        ++failures; printf("  FAIL P1 khong chan tham so sai (timeout=0 hoac addr>=256)\n"); return;
+    }
+    sim.it_pending = 1; sim.it_never = 1;
+    if (Demo_MemRead_IT_Wait(0x20U, &b, 1U, 10U) != HAL_BUSY) {
+        ++failures; printf("  FAIL P1 khong tra ve HAL_BUSY khi bus dang ban\n"); return;
+    }
+#endif
+    printf("PASS P1 IT_Wait dung voi %d kich ban ngau nhien\n", n);
+}
+
+/* P1b: timeout dai (gioi han cua pdMS_TO_TICKS 32 bit). Tim phan vi du nho nhat. */
+static void prop_it_long_timeout(void)
+{
+    uint32_t first_spin = 0U, first_premature = 0U;
+    for (uint32_t t = 4294000U; t < 4296000U && (first_spin == 0U || first_premature == 0U); ++t) {
+        sim_reset(23U, 3000U);
+        sim.rtos = 1; sim.it_delay_us = 3000U;
+        sim.deadline_us = sim.now_us + (uint64_t)t * 1000U;
+        uint8_t b;
+        (void)Demo_MemRead_IT_Wait(0x20U, &b, 1U, t);
+        if (sim.zero_tick_waits && !first_spin) first_spin = t;
+        if (sim.premature_waits && !first_premature) first_premature = t;
+    }
+    if (first_spin || first_premature) {
+        ++failures;
+        printf("  FAIL P1b timeout dai: quay vong tu timeout=%u ms, ngu ngan hon han tu %u ms\n",
+               first_spin, first_premature);
+    } else {
+        printf("PASS P1b timeout 4 294 000..4 296 000 ms: luon ngu dung thoi gian con lai\n");
+    }
+}
+
+#ifndef BUILD_ORIGINAL
+/* ---------------------------------------------------------------------------
+ * P2 Demo_EepromWrite: ghi dung moi (dia chi, do dai), khong cham byte khac,
+ * khong ghi luc EEPROM ban, so lan ghi = so page toi thieu. Bug lien quan: ghi
+ * 16 byte vuot page bi quay vong ghi de (FAQ bao cao 7.3).
+ * ------------------------------------------------------------------------- */
+static int eeprom_case(uint8_t addr, uint16_t len, int null_data, uint32_t twr)
+{
+    sim_reset(23U, twr);
+    uint8_t before[256], data[300];
+    for (int i = 0; i < 256; ++i) sim.mem[i] = before[i] = (uint8_t)rnd(256);
+    for (int i = 0; i < 300; ++i) data[i] = (uint8_t)rnd(256);
+    HAL_StatusTypeDef r = Demo_EepromWrite(addr, null_data ? NULL : data, len);
+    const int valid = !null_data && len > 0U && (uint32_t)addr + len <= 256U;
+    if (!valid) {
+        CHECK(r == HAL_ERROR && sim.mem_writes == 0U, "eeprom: tham so sai addr=%u len=%u -> %d", addr, len, r);
+        return 1;
+    }
+    CHECK(r == HAL_OK, "eeprom: addr=%u len=%u tWR=%u -> %d", addr, len, twr, r);
+    for (int i = 0; i < 256; ++i) {
+        uint8_t want = (i >= addr && i < addr + len) ? data[i - addr] : before[i];
+        CHECK(sim.mem[i] == want, "eeprom: addr=%u len=%u: o 0x%02X = %02X, mong %02X", addr, len, i, sim.mem[i], want);
+    }
+    uint32_t pages = (uint32_t)(addr + len - 1U) / 8U - addr / 8U + 1U;
+    CHECK(sim.mem_writes == pages, "eeprom: addr=%u len=%u: %u lan ghi, toi thieu %u", addr, len, sim.mem_writes, pages);
+    CHECK(sim.writes_while_busy == 0U, "eeprom: ghi luc EEPROM dang ghi noi");
+    return 1;
+}
+
+static void prop_eeprom(void)
+{
+    int n = 0;
+    for (int i = 0; i < 20000; ++i) {
+        if (!eeprom_case((uint8_t)rnd(256U), (uint16_t)rnd(262U), rnd(50U) == 0U, 1000U + rnd(4001U))) return;
+        ++n;
+    }
+    printf("PASS P2 EepromWrite dung voi %d kich ban ngau nhien\n", n);
+
+    /* Phan vi du cho cach ghi ngay tho (1 lan Mem_Write khong chia page). */
+    sim_reset(23U, 3000U);
+    uint8_t d[16];
+    for (int i = 0; i < 16; ++i) d[i] = (uint8_t)(0xA0 + i);
+    (void)myI2C_Mem_Write(&hi2c1, 0xA0U, 0x20U, I2C_MEMADD_SIZE_8BIT, d, 16U, 20U);
+    printf("INFO P2 ghi ngay tho 16 byte tu 0x20: o 0x20 = %02X (mong A0) -> byte 0x28..0x2F ghi de len page 0x20\n",
+           sim.mem[0x20]);
+}
+#endif
+
+/* ---------------------------------------------------------------------------
+ * P3 Demo_RunBareMetal tren EEPROM ao: pass = 1; do thoi gian pha Bare-Metal.
+ * ------------------------------------------------------------------------- */
+static void prop_baremetal(void)
+{
+    const uint32_t speeds[2][2] = {{100U, 90U}, {400U, 23U}};
+    for (int s = 0; s < 2; ++s) {
+        uint64_t worst = 0U;
+        for (uint32_t twr = 1000U; twr <= 5000U; twr += 500U) {
+            sim_reset(speeds[s][1], twr);
+            HAL_StatusTypeDef r = Demo_RunBareMetal();
+            if (!(r == HAL_OK && myI2C_demo.pass == 1U)) {
+                ++failures;
+                printf("  FAIL P3 Bare-Metal tWR=%uus: r=%d pass=%u\n", twr, r, myI2C_demo.pass);
+                return;
+            }
+            if (sim.now_us > worst) worst = sim.now_us;
+        }
+        printf("PASS P3 Bare-Metal pass=1 (tWR 1..5 ms), bus %u kHz: thoi gian xau nhat %.2f ms\n",
+               speeds[s][0], (double)worst / 1000.0);
+    }
+}
+
+int main(void)
+{
+    printf("== Property test, ban %s ==\n", NAME);
+    prop_it_wait();
+    prop_it_long_timeout();
+#ifndef BUILD_ORIGINAL
+    prop_eeprom();
+#endif
+    prop_baremetal();
+    printf("== %s: %d tinh chat sai ==\n", NAME, failures);
+    return failures ? 1 : 0;
+}

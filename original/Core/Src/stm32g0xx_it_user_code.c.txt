@@ -1,0 +1,24 @@
+/* USER CODE BEGIN Includes */
+#include "myI2C.h"
+/* USER CODE END Includes */
+
+/* ... code CubeMX sinh ... */
+
+/* USER CODE BEGIN 1 */
+/**
+  * @brief Ngat I2C1. TEN HAM NAY KHONG DUOC DOI: no phai trung ten vector
+  *        trong startup_stm32g0b1retx.s (khai bao .weak). Tren STM32G0 su kien
+  *        va loi I2C1 chung mot vector, nen tach ra 2 ham da doi ten cua thu vien.
+  */
+void I2C1_IRQHandler(void)
+{
+  if (hi2c1.Instance->ISR & (I2C_FLAG_BERR | I2C_FLAG_ARLO | I2C_FLAG_OVR))
+  {
+    myI2C_ER_IRQHandler(&hi2c1);   /* doi ten tu HAL_I2C_ER_IRQHandler */
+  }
+  else
+  {
+    myI2C_EV_IRQHandler(&hi2c1);   /* doi ten tu HAL_I2C_EV_IRQHandler */
+  }
+}
+/* USER CODE END 1 */

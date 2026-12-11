@@ -1,0 +1,57 @@
+/* USER CODE BEGIN 1 */
+/**
+  * @brief myI2C MSP Initialization (doi ten tu HAL_I2C_MspInit).
+  *        myI2C_Init() goi ham nay de cap clock, cau hinh chan va NVIC.
+  *        Noi dung giong het code CubeMX sinh cho I2C1 khi bat I2C trong .ioc.
+  */
+void myI2C_MspInit(myI2C_HandleTypeDef *hi2c)
+{
+  GPIO_InitTypeDef GPIO_InitStruct = {0};
+  RCC_PeriphCLKInitTypeDef PeriphClkInit = {0};
+  if (hi2c->Instance == I2C1)
+  {
+    /* I2C1 clock source = PCLK1 (16 MHz) -> dung voi DEMO_I2C_TIMING */
+    PeriphClkInit.PeriphClockSelection = RCC_PERIPHCLK_I2C1;
+    PeriphClkInit.I2c1ClockSelection = RCC_I2C1CLKSOURCE_PCLK1;
+    if (HAL_RCCEx_PeriphCLKConfig(&PeriphClkInit) != HAL_OK)
+    {
+      Error_Handler();
+    }
+
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    /**I2C1 GPIO Configuration
+    PB8     ------> I2C1_SCL
+    PB9     ------> I2C1_SDA
+    */
+    GPIO_InitStruct.Pin = GPIO_PIN_8 | GPIO_PIN_9;
+    GPIO_InitStruct.Mode = GPIO_MODE_AF_OD;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+    GPIO_InitStruct.Alternate = GPIO_AF6_I2C1;
+    HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+    __HAL_RCC_I2C1_CLK_ENABLE();
+
+    /* Ngat I2C1 (gom ca su kien va loi) cho cac ham _IT */
+    HAL_NVIC_SetPriority(I2C1_IRQn, 2, 0);
+    HAL_NVIC_EnableIRQ(I2C1_IRQn);
+  }
+}
+
+/**
+  * @brief myI2C MSP De-Initialization (doi ten tu HAL_I2C_MspDeInit).
+  */
+void myI2C_MspDeInit(myI2C_HandleTypeDef *hi2c)
+{
+  if (hi2c->Instance == I2C1)
+  {
+    __HAL_RCC_I2C1_CLK_DISABLE();
+    HAL_GPIO_DeInit(GPIOB, GPIO_PIN_8 | GPIO_PIN_9);
+    HAL_NVIC_DisableIRQ(I2C1_IRQn);
+  }
+}
+/* USER CODE END 1 */
+/* Core/Inc/stm32g0xx_hal_conf.h, dòng 45–47 */
+/* #define HAL_HCD_MODULE_ENABLED   */
+/* #define HAL_I2C_MODULE_ENABLED   */
+/* #define HAL_I2S_MODULE_ENABLED   */

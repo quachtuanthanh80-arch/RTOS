@@ -1,0 +1,177 @@
+/* Mo phong tren PC: thu vien myI2C + EEPROM AT24C02 + FreeRTOS (thoi gian ao, don vi us).
+ * Mo hinh AT24C02: page 8 byte (ghi vuot page -> quay ve dau page), trong luc ghi noi
+ * (tWR) moi giao dich deu NACK, doc tuan tu quay vong 256 byte. */
+#include "sim.h"
+#include <string.h>
+
+I2C_TypeDef mock_i2c1;
+myI2C_HandleTypeDef hi2c1 = {&mock_i2c1, 0U};
+Sim sim;
+
+#define DEV8 0xA0U
+
+void sim_reset(uint32_t byte_us, uint32_t twr_us)
+{
+    memset(&sim, 0, sizeof(sim));
+    sim.byte_us = byte_us;
+    sim.twr_us = twr_us;
+    sim.it_delay_us = (uint64_t)byte_us * 4U; /* 1-byte Mem_Read = 4 bus bytes */
+    sim.it_kind = HAL_OK;
+    hi2c1.ErrorCode = 0U;
+}
+
+static void fire_isr(void)
+{
+    sim.it_pending = 0;
+    if (sim.it_kind == HAL_OK) {
+        for (uint16_t i = 0; i < sim.it_len; ++i) {
+            sim.it_dst[i] = sim.mem[(uint8_t)(sim.it_addr + i)];
+        }
+        myI2C_MemRxCpltCallback(&hi2c1);
+    } else {
+        hi2c1.ErrorCode = MYI2C_ERROR_AF;
+        myI2C_ErrorCallback(&hi2c1);
+    }
+}
+
+void sim_advance(uint64_t us)
+{
+    uint64_t target = sim.now_us + us;
+    if (sim.it_pending && !sim.it_never && sim.it_due_us <= target) {
+        sim.now_us = sim.it_due_us;
+        fire_isr();
+    }
+    sim.now_us = target;
+}
+
+static void bus(uint32_t bytes) { sim_advance((uint64_t)bytes * sim.byte_us); }
+static int busy(void) { return sim.now_us < sim.busy_until_us; }
+static HAL_StatusTypeDef nack(myI2C_HandleTypeDef *h) { h->ErrorCode = MYI2C_ERROR_AF; return HAL_ERROR; }
+
+/* ---------------------------------------------------------------- HAL / RTOS */
+uint32_t HAL_GetTick(void) { sim_advance(1U); return (uint32_t)(sim.now_us / 1000U); }
+void HAL_Delay(uint32_t ms) { sim_advance((uint64_t)(ms + 1U) * 1000U); }   /* HAL cong them 1 */
+void HAL_NVIC_DisableIRQ(IRQn_Type IRQn) { (void)IRQn; }
+void HAL_NVIC_EnableIRQ(IRQn_Type IRQn) { (void)IRQn; }
+void Error_Handler(void) { sim.error_handler++; }
+
+BaseType_t xTaskGetSchedulerState(void) { return sim.rtos ? taskSCHEDULER_RUNNING : taskSCHEDULER_NOT_STARTED; }
+TaskHandle_t xTaskGetCurrentTaskHandle(void) { return (TaskHandle_t)&sim; }
+TickType_t xTaskGetTickCount(void) { return (TickType_t)HAL_GetTick(); }
+void taskYIELD(void) { sim_advance(1U); }
+
+void vTaskNotifyGiveFromISR(TaskHandle_t t, BaseType_t *woken)
+{
+    if (t == NULL) { sim.null_notify++; return; }
+    sim.notify++;
+    sim.notify_gives++;
+    *woken = pdTRUE;
+}
+
+uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t ticks)
+{
+    if (sim.it_pending) {
+        if (ticks == 0U) {
+            sim.zero_tick_waits++;          /* task khong ngu -> quay vong ton CPU */
+        }
+        uint64_t remain = sim.deadline_us > sim.now_us ? sim.deadline_us - sim.now_us : 0U;
+        if ((uint64_t)ticks * 1000U + 1000U < remain) {
+            sim.premature_waits++;          /* xin ngu ngan hon thoi gian con lai */
+        }
+    }
+    if (sim.notify == 0U) {
+        sim.waits++;
+        if (ticks == 0U) {
+            sim_advance(1U);
+        } else if (ticks == portMAX_DELAY) {
+            if (sim.it_pending && !sim.it_never) sim_advance(sim.it_due_us - sim.now_us);
+        } else {
+            uint64_t wake = sim.now_us + (uint64_t)ticks * 1000U;
+            if (sim.it_pending && !sim.it_never && sim.it_due_us <= wake) {
+                sim_advance(sim.it_due_us - sim.now_us);
+            } else {
+                sim_advance(wake - sim.now_us);
+            }
+        }
+    }
+    uint32_t v = sim.notify;
+    sim.notify = clear ? 0U : (v ? v - 1U : 0U);
+    return v;
+}
+
+/* ------------------------------------------------------------- myI2C mock */
+HAL_StatusTypeDef myI2C_Init(myI2C_HandleTypeDef *h) { h->ErrorCode = 0U; return HAL_OK; }
+HAL_StatusTypeDef myI2CEx_ConfigAnalogFilter(myI2C_HandleTypeDef *h, uint32_t f) { (void)h; (void)f; return HAL_OK; }
+HAL_StatusTypeDef myI2CEx_ConfigDigitalFilter(myI2C_HandleTypeDef *h, uint32_t f) { (void)h; (void)f; return HAL_OK; }
+HAL_StatusTypeDef myI2C_DeInit(myI2C_HandleTypeDef *h)
+{
+    (void)h;
+    sim.reinit++;
+    sim.it_pending = 0;   /* tat ngoai vi -> giao dich dang do bi huy */
+    return HAL_OK;
+}
+uint32_t myI2C_GetError(const myI2C_HandleTypeDef *h) { return h->ErrorCode; }
+
+HAL_StatusTypeDef myI2C_IsDeviceReady(myI2C_HandleTypeDef *h, uint16_t a, uint32_t trials, uint32_t t)
+{
+    (void)t;
+    for (uint32_t i = 0; i < trials; ++i) {
+        bus(1);
+        if (a == DEV8 && !busy()) { h->ErrorCode = 0U; return HAL_OK; }
+    }
+    return nack(h);
+}
+
+HAL_StatusTypeDef myI2C_Master_Transmit(myI2C_HandleTypeDef *h, uint16_t a, uint8_t *p, uint16_t n, uint32_t t)
+{
+    (void)p; (void)t;
+    bus(1);
+    if (a != DEV8 || busy()) return nack(h);
+    bus(n);
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef myI2C_Mem_Write(myI2C_HandleTypeDef *h, uint16_t a, uint16_t m, uint16_t ms,
+                                  uint8_t *p, uint16_t n, uint32_t t)
+{
+    (void)ms; (void)t;
+    if (p == NULL || n == 0U) { h->ErrorCode = MYI2C_ERROR_INVALID_PARAM; return HAL_ERROR; }
+    bus(1);
+    if (a != DEV8) return nack(h);
+    if (busy()) { sim.writes_while_busy++; return nack(h); }
+    sim.mem_writes++;
+    for (uint16_t i = 0; i < n; ++i) {   /* page rollover cua AT24C02 */
+        sim.mem[(uint8_t)((m & ~7U) | ((m + i) & 7U))] = p[i];
+    }
+    bus(1U + n);
+    sim.busy_until_us = sim.now_us + sim.twr_us;
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef myI2C_Mem_Read(myI2C_HandleTypeDef *h, uint16_t a, uint16_t m, uint16_t ms,
+                                 uint8_t *p, uint16_t n, uint32_t t)
+{
+    (void)ms; (void)t;
+    if (p == NULL || n == 0U) { h->ErrorCode = MYI2C_ERROR_INVALID_PARAM; return HAL_ERROR; }
+    bus(1);
+    if (a != DEV8 || busy()) return nack(h);
+    bus(2U + n);
+    for (uint16_t i = 0; i < n; ++i) p[i] = sim.mem[(uint8_t)(m + i)];
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef myI2C_Mem_Read_IT(myI2C_HandleTypeDef *h, uint16_t a, uint16_t m, uint16_t ms,
+                                    uint8_t *p, uint16_t n)
+{
+    (void)ms;
+    if (p == NULL || n == 0U) { h->ErrorCode = MYI2C_ERROR_INVALID_PARAM; return HAL_ERROR; }
+    if (sim.it_pending) return HAL_BUSY;
+    if (a != DEV8 || busy()) return nack(h);
+    sim.it_pending = 1;
+    sim.it_started = 1;
+    sim.it_dst = p;
+    sim.it_addr = (uint8_t)m;
+    sim.it_len = n;
+    sim.it_due_us = sim.now_us + sim.it_delay_us;
+    return HAL_OK;
+}
