@@ -27,6 +27,7 @@ if __name__ == '__main__':
         build_run('test_original', ROOT / 'original/Core/Inc',
                   [T / 'sim.c', T / 'test_properties.c', ROOT / 'original/Core/Src/myI2C_demo.c'],
                   ['-DBUILD_ORIGINAL'], expect_ok=False),
+        build_run('test_testcases', ROOT / 'Core/Inc', [T / 'sim.c', T / 'test_testcases.c', ROOT / 'Core/Src/myI2C_demo.c']),
         build_run('prove_invariants', ROOT / 'Core/Inc', [T / 'prove_invariants.c']),
         subprocess.run([sys.executable, str(T / 'mutation_test.py')]).returncode == 0,
     ]
