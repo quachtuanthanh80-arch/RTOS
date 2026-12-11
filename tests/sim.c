@@ -24,6 +24,8 @@ void sim_reset(uint32_t byte_us, uint32_t twr_us)
     sim.fault_after_writes = 0U;
     sim.stuck_pulses = 0U;
     sim.scl_stuck = 0;
+    sim.slave_tx_byte = 0U;
+    sim.slave_tx_bits_left = 0U;
     sim.scl_out = 1U;   /* chan nha */
     sim.sda_out = 1U;
     sim.scl_pulses = 0U;
@@ -73,10 +75,17 @@ void Error_Handler(void) { sim.error_handler++; }
 /* GPIO PB8 (SCL) / PB9 (SDA), open-drain: doc = master nha AND khong bi keo xuong.
  * Slave (AT24C02 bi reset giua byte) giu SDA = 0 cho den khi nhan du stuck_pulses
  * xung SCL (canh len khi master nha SDA; canh len cua STOP khong tinh), 0xFF = chap vinh vien.
+ * Mo hinh slave-transmitter (slave_tx_*): keo SDA = 0 khi bit dang xuat = 0, chuyen
+ * bit o moi canh xuong SCL (ke ca canh xuong cua chuoi STOP), het bit thi nha SDA.
  * STOP = SDA doc 0->1 trong luc SCL doc 1 truoc va sau (slave nha SDA o canh len SCL
  * khong tinh la STOP). */
 static uint8_t scl_read(void) { return (uint8_t)(sim.scl_out && !sim.scl_stuck); }
-static uint8_t sda_read(void) { return (uint8_t)(sim.sda_out && sim.stuck_pulses == 0U); }
+static uint8_t slave_tx_low(void)
+{
+    return (uint8_t)(sim.slave_tx_bits_left != 0U &&
+                     ((sim.slave_tx_byte >> (sim.slave_tx_bits_left - 1U)) & 1U) == 0U);
+}
+static uint8_t sda_read(void) { return (uint8_t)(sim.sda_out && sim.stuck_pulses == 0U && !slave_tx_low()); }
 
 void HAL_GPIO_Init(GPIO_TypeDef *GPIOx, GPIO_InitTypeDef *init)
 {
@@ -91,6 +100,9 @@ void HAL_GPIO_WritePin(GPIO_TypeDef *GPIOx, uint16_t pin, GPIO_PinState st)
     const uint8_t scl0 = scl_read(), sda0 = sda_read();
     if (pin & GPIO_PIN_8) sim.scl_out = (uint8_t)(st == GPIO_PIN_SET);
     if (pin & GPIO_PIN_9) sim.sda_out = (uint8_t)(st == GPIO_PIN_SET);
+    if (scl0 != 0U && scl_read() == 0U && sim.slave_tx_bits_left != 0U) {
+        sim.slave_tx_bits_left--;   /* slave-transmitter chuyen sang bit ke o canh xuong SCL */
+    }
     if (scl0 == 0U && scl_read() != 0U && sim.sda_out != 0U) {
         sim.scl_pulses++;
         if (sim.stuck_pulses != 0U && sim.stuck_pulses != 0xFFU) sim.stuck_pulses--;
@@ -152,6 +164,10 @@ uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t ticks)
 }
 
 /* ------------------------------------------------------------- myI2C mock */
+/* Bus ket (SCL hoac SDA doc 0 do mo hinh stuck_pulses / slave_tx / scl_stuck): ngoai vi
+ * I2C thay co BUSY -> giao dich tra HAL_BUSY, khong phat gi len bus. */
+static int bus_low(void) { return !scl_read() || !sda_read(); }
+
 HAL_StatusTypeDef myI2C_Init(myI2C_HandleTypeDef *h) { h->ErrorCode = 0U; return HAL_OK; }
 HAL_StatusTypeDef myI2CEx_ConfigAnalogFilter(myI2C_HandleTypeDef *h, uint32_t f) { (void)h; (void)f; return HAL_OK; }
 HAL_StatusTypeDef myI2CEx_ConfigDigitalFilter(myI2C_HandleTypeDef *h, uint32_t f) { (void)h; (void)f; return HAL_OK; }
@@ -168,6 +184,7 @@ HAL_StatusTypeDef myI2C_IsDeviceReady(myI2C_HandleTypeDef *h, uint16_t a, uint32
 {
     (void)t;
     sim.ready_calls++;
+    if (bus_low()) return HAL_BUSY;
     if (sim.bus_fault) { bus(1); h->ErrorCode = MYI2C_ERROR_BERR; return HAL_ERROR; }
     for (uint32_t i = 0; i < trials; ++i) {
         bus(1);
@@ -180,6 +197,7 @@ HAL_StatusTypeDef myI2C_IsDeviceReady(myI2C_HandleTypeDef *h, uint16_t a, uint32
 HAL_StatusTypeDef myI2C_Master_Transmit(myI2C_HandleTypeDef *h, uint16_t a, uint8_t *p, uint16_t n, uint32_t t)
 {
     (void)p; (void)t;
+    if (bus_low()) return HAL_BUSY;
     bus(1);
     if (a != DEV8 || busy()) return nack(h);
     bus(n);
@@ -191,6 +209,7 @@ HAL_StatusTypeDef myI2C_Mem_Write(myI2C_HandleTypeDef *h, uint16_t a, uint16_t m
 {
     (void)ms; (void)t;
     if (p == NULL || n == 0U) { h->ErrorCode = MYI2C_ERROR_INVALID_PARAM; return HAL_ERROR; }
+    if (bus_low()) return HAL_BUSY;
     bus(1);
     if (a != DEV8) return nack(h);
     if (busy()) { sim.writes_while_busy++; return nack(h); }
@@ -209,6 +228,7 @@ HAL_StatusTypeDef myI2C_Mem_Read(myI2C_HandleTypeDef *h, uint16_t a, uint16_t m,
 {
     (void)ms; (void)t;
     if (p == NULL || n == 0U) { h->ErrorCode = MYI2C_ERROR_INVALID_PARAM; return HAL_ERROR; }
+    if (bus_low()) return HAL_BUSY;
     bus(1);
     if (a != DEV8 || busy()) return nack(h);
     bus(2U + n);
@@ -221,7 +241,7 @@ HAL_StatusTypeDef myI2C_Mem_Read_IT(myI2C_HandleTypeDef *h, uint16_t a, uint16_t
 {
     (void)ms;
     if (p == NULL || n == 0U) { h->ErrorCode = MYI2C_ERROR_INVALID_PARAM; return HAL_ERROR; }
-    if (sim.it_pending) return HAL_BUSY;
+    if (sim.it_pending || bus_low()) return HAL_BUSY;
     if (a != DEV8 || busy()) return nack(h);
     sim.it_pending = 1;
     sim.it_started = 1;

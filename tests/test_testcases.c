@@ -80,9 +80,17 @@ static int tc_n5(void)
 
 static int tc_n6(void)
 {
+    /* Khong go bus: SDA = 0 -> moi giao dich I2C cua mock tra HAL_BUSY -> bai test hong. */
     sim_reset(90U, 5000U);
     sim.stuck_pulses = 5;   /* slave giu SDA them 5 xung SCL (reset giua luc doc) */
+    CHECK(Demo_RunBareMetal() != HAL_OK, "Demo_RunBareMetal KHONG go bus van OK (mock khong phu thuoc bus)");
+    CHECK(myI2C_demo.pass == 0U, "pass=%u khi bus ket", myI2C_demo.pass);
+
+    /* Go bus truoc (nhu MX_I2C1_Init trong main) -> bai test dat. */
+    sim_reset(90U, 5000U);
+    sim.stuck_pulses = 5;
     CHECK(Demo_BusRecover() == HAL_OK, "Demo_BusRecover != OK");
+    CHECK(sim.scl_pulses == 5U, "scl_pulses=%u, mong 5", (unsigned)sim.scl_pulses);
     CHECK(sim.stop_seen == 1U, "stop_seen=%u", (unsigned)sim.stop_seen);
     CHECK(Demo_RunBareMetal() == HAL_OK, "Demo_RunBareMetal sau go bus != OK");
     CHECK(myI2C_demo.pass == 1U, "pass=%u", myI2C_demo.pass);

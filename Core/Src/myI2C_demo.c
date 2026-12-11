@@ -132,29 +132,38 @@ HAL_StatusTypeDef Demo_BusRecover(void)
     bus_write(DEMO_BUS_SCL_PIN | DEMO_BUS_SDA_PIN, GPIO_PIN_SET);
     bus_half_period();
 
-    /* Toi da 9 xung SCL, dung som khi slave nha SDA. */
-    for (uint32_t i = 0U; i < DEMO_BUS_MAX_PULSES && bus_read(DEMO_BUS_SDA_PIN) == GPIO_PIN_RESET; ++i) {
+    /* Moi vong: toi da 9 xung SCL (dung som khi SDA = 1) roi STOP. Slave-transmitter
+     * bi ngat giua byte chuyen bit o canh xuong SCL dau tien cua STOP; neu bit moi = 0
+     * thi STOP hong (SDA van 0) -> lap lai vong, toi da DEMO_BUS_RECOVER_ROUNDS vong. */
+    for (uint32_t round = 0U; round < DEMO_BUS_RECOVER_ROUNDS; ++round) {
+        for (uint32_t i = 0U; i < DEMO_BUS_MAX_PULSES && bus_read(DEMO_BUS_SDA_PIN) == GPIO_PIN_RESET; ++i) {
+            bus_write(DEMO_BUS_SCL_PIN, GPIO_PIN_RESET);
+            bus_half_period();
+            bus_write(DEMO_BUS_SCL_PIN, GPIO_PIN_SET);
+            bus_half_period();
+            if (bus_read(DEMO_BUS_SCL_PIN) == GPIO_PIN_RESET) {
+                return HAL_ERROR;      /* SCL bi giu thap (clock stretching vo han / chap) */
+            }
+        }
+
+        /* STOP: SDA 0 -> 1 trong luc SCL = 1. */
         bus_write(DEMO_BUS_SCL_PIN, GPIO_PIN_RESET);
+        bus_half_period();
+        bus_write(DEMO_BUS_SDA_PIN, GPIO_PIN_RESET);
         bus_half_period();
         bus_write(DEMO_BUS_SCL_PIN, GPIO_PIN_SET);
         bus_half_period();
+        bus_write(DEMO_BUS_SDA_PIN, GPIO_PIN_SET);
+        bus_half_period();
+
         if (bus_read(DEMO_BUS_SCL_PIN) == GPIO_PIN_RESET) {
-            return HAL_ERROR;          /* SCL bi giu thap (clock stretching vo han / chap) */
+            return HAL_ERROR;          /* SCL bi giu thap */
+        }
+        if (bus_read(DEMO_BUS_SDA_PIN) == GPIO_PIN_SET) {
+            return HAL_OK;             /* SCL = SDA = 1 sau STOP: bus da roi */
         }
     }
-
-    /* STOP: SDA 0 -> 1 trong luc SCL = 1. */
-    bus_write(DEMO_BUS_SCL_PIN, GPIO_PIN_RESET);
-    bus_half_period();
-    bus_write(DEMO_BUS_SDA_PIN, GPIO_PIN_RESET);
-    bus_half_period();
-    bus_write(DEMO_BUS_SCL_PIN, GPIO_PIN_SET);
-    bus_half_period();
-    bus_write(DEMO_BUS_SDA_PIN, GPIO_PIN_SET);
-    bus_half_period();
-
-    return (bus_read(DEMO_BUS_SCL_PIN) == GPIO_PIN_SET &&
-            bus_read(DEMO_BUS_SDA_PIN) == GPIO_PIN_SET) ? HAL_OK : HAL_ERROR;
+    return HAL_ERROR;                  /* het so vong ma SDA van 0 (chap / ngan mach) */
 }
 
 /* ---------------------------------------------------------------------------

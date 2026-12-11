@@ -27,9 +27,11 @@ MUTANTS = [
      'timeout_ms == 0U ||\n        (uint32_t)mem_addr + len > DEMO_EEPROM_SIZE', 'timeout_ms == 0U'),
     ('bo_bus_recover_khi_timeout', SRC, '        (void)Demo_BusRecover();\n', ''),
     ('bus_recover_bo_stop', SRC,
-     '    bus_write(DEMO_BUS_SDA_PIN, GPIO_PIN_RESET);\n    bus_half_period();\n'
-     '    bus_write(DEMO_BUS_SCL_PIN, GPIO_PIN_SET);\n    bus_half_period();\n'
-     '    bus_write(DEMO_BUS_SDA_PIN, GPIO_PIN_SET);\n    bus_half_period();\n', ''),
+     '        bus_write(DEMO_BUS_SDA_PIN, GPIO_PIN_RESET);\n        bus_half_period();\n'
+     '        bus_write(DEMO_BUS_SCL_PIN, GPIO_PIN_SET);\n        bus_half_period();\n'
+     '        bus_write(DEMO_BUS_SDA_PIN, GPIO_PIN_SET);\n        bus_half_period();\n', ''),
+    ('bus_recover_1_vong', HDR,
+     '#define DEMO_BUS_RECOVER_ROUNDS 5U', '#define DEMO_BUS_RECOVER_ROUNDS 1U'),
 ]
 
 def read(p):

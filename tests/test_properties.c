@@ -282,7 +282,8 @@ static int bus_recover_fault_cases(void)
     sim.stuck_pulses = 0xFFU;   /* SDA chap vinh vien */
     HAL_StatusTypeDef r = Demo_BusRecover();
     CHECK(r == HAL_ERROR, "P4 p4_bus_short: -> %d, mong HAL_ERROR", r);
-    CHECK(sim.scl_pulses == 9U, "P4 p4_bus_short: %u xung SCL, mong 9", sim.scl_pulses);
+    CHECK(sim.scl_pulses == 9U * DEMO_BUS_RECOVER_ROUNDS, "P4 p4_bus_short: %u xung SCL, mong %u",
+          sim.scl_pulses, 9U * DEMO_BUS_RECOVER_ROUNDS);
     CHECK(sim.pp_violation == 0U, "P4 p4_bus_short: cau hinh push-pull");
 
     sim_reset(90U, 3000U);
@@ -291,7 +292,51 @@ static int bus_recover_fault_cases(void)
     r = Demo_BusRecover();
     CHECK(r == HAL_ERROR, "P4 p4_scl_stuck: -> %d, mong HAL_ERROR", r);
     CHECK(sim.pp_violation == 0U, "P4 p4_scl_stuck: cau hinh push-pull");
+
+    sim_reset(90U, 3000U);
+    sim.scl_stuck = 1;          /* SCL ket, SDA = 1: khong xung nao, STOP xong thay SCL = 0 */
+    r = Demo_BusRecover();
+    CHECK(r == HAL_ERROR, "P4 p4_scl_stuck_sda_hi: -> %d, mong HAL_ERROR", r);
+    CHECK(sim.pp_violation == 0U, "P4 p4_scl_stuck_sda_hi: cau hinh push-pull");
     return 1;
+}
+
+/* P4b: MCU bi reset luc EEPROM dang GUI byte (slave-transmitter): slave keo SDA = 0
+ * moi khi bit hien tai = 0 va chuyen bit o canh xuong SCL - ke ca canh xuong dau tien
+ * cua chuoi STOP. Mot vong "xung + STOP" co the dung dung luc slave lai xuat bit 0
+ * -> STOP hong; Demo_BusRecover phai lap lai vong cho den khi bus ve SCL = SDA = 1.
+ * Duyet moi gia tri byte (256) x moi vi tri bit con lai (1..8). */
+static int bus_recover_slave_tx_case(uint8_t byte, uint8_t bits_left)
+{
+    sim_reset(90U, 3000U);
+    sim.slave_tx_byte = byte;
+    sim.slave_tx_bits_left = bits_left;
+    HAL_StatusTypeDef r = Demo_BusRecover();
+    CHECK(r == HAL_OK, "P4b: byte=0x%02X bit con=%u -> %d, mong HAL_OK", byte, bits_left, r);
+    CHECK(HAL_GPIO_ReadPin(GPIOB, DEMO_BUS_SDA_PIN) == GPIO_PIN_SET &&
+          HAL_GPIO_ReadPin(GPIOB, DEMO_BUS_SCL_PIN) == GPIO_PIN_SET,
+          "P4b: byte=0x%02X bit con=%u: bus chua ve SCL=SDA=1", byte, bits_left);
+    CHECK(sim.stop_seen >= 1U, "P4b: byte=0x%02X bit con=%u: khong co STOP", byte, bits_left);
+    CHECK(sim.pp_violation == 0U, "P4b: byte=0x%02X bit con=%u: cau hinh push-pull", byte, bits_left);
+    return 1;
+}
+
+static void prop_bus_recover_slave_tx(void)
+{
+    uint32_t bad = 0U;
+    for (uint32_t b = 0U; b < 256U; ++b) {
+        for (uint8_t k = 1U; k <= 8U; ++k) {
+            if (!bus_recover_slave_tx_case((uint8_t)b, k)) {
+                if (++bad >= 5U) {
+                    printf("  ... (dung sau 5 phan vi du)\n");
+                    return;
+                }
+            }
+        }
+    }
+    if (bad == 0U) {
+        printf("PASS P4b BusRecover slave-transmitter: 256 byte x 8 vi tri bit -> HAL_OK, SCL=SDA=1, co STOP\n");
+    }
 }
 
 static void prop_bus_recover(void)
@@ -300,7 +345,8 @@ static void prop_bus_recover(void)
         if (!bus_recover_case(k)) return;
     }
     if (!bus_recover_fault_cases()) return;
-    printf("PASS P4 BusRecover: SDA giu 0..9 xung -> dung so xung + 1 STOP; chap -> 9 xung + HAL_ERROR; SCL ket -> HAL_ERROR\n");
+    printf("PASS P4 BusRecover: SDA giu 0..9 xung -> dung so xung + 1 STOP; chap -> 9 xung x %u vong + HAL_ERROR; SCL ket -> HAL_ERROR\n",
+           DEMO_BUS_RECOVER_ROUNDS);
 }
 #endif
 
@@ -337,6 +383,7 @@ int main(void)
     prop_eeprom_nack_codes();
     prop_eeprom_bus_fault();
     prop_bus_recover();
+    prop_bus_recover_slave_tx();
 #endif
     prop_baremetal();
     printf("== %s: %d tinh chat sai ==\n", NAME, failures);

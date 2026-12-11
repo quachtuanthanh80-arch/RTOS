@@ -35,6 +35,11 @@ typedef struct {
     /* mo phong chan PB8 (SCL) / PB9 (SDA) cho Demo_BusRecover */
     uint8_t stuck_pulses;         /* so xung SCL truoc khi slave nha SDA; 0xFF = chap vinh vien */
     int scl_stuck;                /* khac 0: SCL luon doc 0 */
+    /* slave-TRANSMITTER bi ngat giua byte (reset MCU luc dang doc EEPROM): xuat cac bit
+     * con lai cua slave_tx_byte (MSB truoc), keo SDA = 0 khi bit hien tai = 0, chuyen bit
+     * o moi canh xuong SCL; het bit thi nha SDA (master se NACK). 0 bit = tat mo hinh. */
+    uint8_t slave_tx_byte;
+    uint8_t slave_tx_bits_left;   /* so bit con lai, gom bit dang xuat (0..8) */
     uint8_t scl_out, sda_out;     /* muc master xuat (1 = nha) */
     uint32_t scl_pulses;          /* so xung SCL (canh len, master nha SDA) */
     uint32_t stop_seen;           /* so lan SDA 0->1 trong luc SCL giu 1 */

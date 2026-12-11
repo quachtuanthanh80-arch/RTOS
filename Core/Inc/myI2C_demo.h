@@ -19,6 +19,10 @@
 /* Chan I2C1 tren GPIOB (dung cho Demo_BusRecover): PB8 = SCL, PB9 = SDA. */
 #define DEMO_BUS_SCL_PIN   GPIO_PIN_8
 #define DEMO_BUS_SDA_PIN   GPIO_PIN_9
+/* So vong "toi da 9 xung SCL + STOP" toi da trong Demo_BusRecover. 5 = so vong it nhat
+ * du cho moi byte/vi tri bit khi slave-transmitter bi ngat giua byte (P4b: byte 0xAA
+ * con 8 bit can 5 vong; 3 vong sai 30/2048 truong hop, 4 vong sai 1). */
+#define DEMO_BUS_RECOVER_ROUNDS 5U
 
 /* Toc do bus: 100 = Standard-mode (mac dinh an toan, dung UM10204 va so do bao cao),
  * 400 = Fast-mode (chi bat sau khi do tr+tf tren mach; xem chung minh I3).
@@ -80,10 +84,14 @@ HAL_StatusTypeDef Demo_MemRead_IT_Wait(uint16_t mem_addr, uint8_t *buf,
                                        uint16_t len, uint32_t timeout_ms);
 
 /* Giai phong bus khi slave bi reset giua byte va giu SDA = 0: cau hinh PB8/PB9
- * open-drain (khong bao gio push-pull), phat toi da 9 xung SCL (dung som khi
- * SDA = 1) roi phat STOP. CHI goi khi I2C1 KHONG giu chan (sau myI2C_DeInit
- * hoac truoc myI2C_Init); de lai 2 chan o OD output, da nha (muc 1) -
- * myI2C_Init -> MspInit se cau hinh lai AF. HAL_OK neu cuoi cung SCL = SDA = 1. */
+ * open-drain (khong bao gio push-pull, 1 lan HAL_GPIO_Init voi ODR = 1 truoc),
+ * roi lap toi da DEMO_BUS_RECOVER_ROUNDS vong: phat toi da 9 xung SCL (dung som
+ * khi SDA = 1) + STOP. Slave dang GUI byte chuyen bit o canh xuong SCL cua STOP
+ * nen STOP co the hong -> vong ke tiep. CHI goi khi I2C1 KHONG giu chan (sau
+ * myI2C_DeInit hoac truoc myI2C_Init); de lai 2 chan o OD output, da nha (muc 1) -
+ * myI2C_Init -> MspInit se cau hinh lai AF.
+ * HAL_OK ngay khi sau 1 STOP doc SCL = SDA = 1; HAL_ERROR ngay neu SCL bi giu thap,
+ * hoac sau DEMO_BUS_RECOVER_ROUNDS vong ma SDA van 0. Moi vong lap deu co gioi han. */
 HAL_StatusTypeDef Demo_BusRecover(void);
 
 /* ---- Ham thuan (khong dung phan cung), duoc test tren PC: tests/ ---------- */
