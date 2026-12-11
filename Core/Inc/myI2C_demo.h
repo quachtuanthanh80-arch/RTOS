@@ -64,7 +64,9 @@ HAL_StatusTypeDef Demo_RunBareMetal(void);
  * HAL_ERROR neu data NULL, len 0 hoac vuot qua 256 byte. */
 HAL_StatusTypeDef Demo_EepromWrite(uint8_t word_addr, const uint8_t *data, uint16_t len);
 
-/* Doc EEPROM bang ngat (myI2C_Mem_Read_IT) roi CHO den khi xong:
+/* Doc EEPROM bang ngat (myI2C_Mem_Read_IT) roi CHO den khi xong.
+ * HAL_ERROR neu buf NULL, len 0, timeout 0 hoac vung doc vuot 256 byte
+ * (khong phat xung I2C trong cac truong hop nay).
  * - FreeRTOS dang chay: task ngu bang Task Notification, callback danh thuc
  *   (task goi KHONG duoc dung Task Notification cho viec khac trong luc doc:
  *   ham tieu thu moi notification den trong khi cho);

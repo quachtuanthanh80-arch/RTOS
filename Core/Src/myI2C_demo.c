@@ -39,7 +39,8 @@ void myI2C_ErrorCallback(myI2C_HandleTypeDef *hi2c)     { it_finish(hi2c, HAL_ER
 HAL_StatusTypeDef Demo_MemRead_IT_Wait(uint16_t mem_addr, uint8_t *buf,
                                        uint16_t len, uint32_t timeout_ms)
 {
-    if (timeout_ms == 0U || mem_addr >= DEMO_EEPROM_SIZE) {
+    if (buf == NULL || len == 0U || timeout_ms == 0U ||
+        (uint32_t)mem_addr + len > DEMO_EEPROM_SIZE) {
         return HAL_ERROR;
     }
 

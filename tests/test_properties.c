@@ -99,6 +99,19 @@ static void prop_it_wait(void)
         Demo_MemRead_IT_Wait(256U, &b, 1U, 10U) != HAL_ERROR) {
         ++failures; printf("  FAIL P1 khong chan tham so sai (timeout=0 hoac addr>=256)\n"); return;
     }
+    /* P1c: buf NULL, len 0, vung doc vuot 256 byte phai bi chan truoc khi phat xung. */
+    uint8_t buf9[9] = {0};
+    if (Demo_MemRead_IT_Wait(0x20U, NULL, 1U, 10U) != HAL_ERROR || sim.it_started != 0 ||
+        Demo_MemRead_IT_Wait(0x20U, &b, 0U, 10U) != HAL_ERROR || sim.it_started != 0 ||
+        Demo_MemRead_IT_Wait(0xF8U, buf9, 9U, 10U) != HAL_ERROR || sim.it_started != 0) {
+        ++failures; printf("  FAIL P1c khong chan buf NULL, len 0 hoac vung doc vuot 256 byte\n"); return;
+    }
+    /* Ca hop le o bien: 0xF7 + 9 = 256 byte, phai doc duoc. */
+    sim_reset(90U, 3000U); sim.rtos = 1;
+    sim.it_delay_us = 400U; sim.deadline_us = sim.now_us + 10000U;
+    if (Demo_MemRead_IT_Wait(0xF7U, buf9, 9U, 10U) != HAL_OK) {
+        ++failures; printf("  FAIL P1c ca bien hop le (0xF7, 9 byte) bi tu choi\n"); return;
+    }
     sim.it_pending = 1; sim.it_never = 1;
     if (Demo_MemRead_IT_Wait(0x20U, &b, 1U, 10U) != HAL_BUSY) {
         ++failures; printf("  FAIL P1 khong tra ve HAL_BUSY khi bus dang ban\n"); return;
