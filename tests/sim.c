@@ -17,6 +17,10 @@ void sim_reset(uint32_t byte_us, uint32_t twr_us)
     sim.twr_us = twr_us;
     sim.it_delay_us = (uint64_t)byte_us * 4U; /* 1-byte Mem_Read = 4 bus bytes */
     sim.it_kind = HAL_OK;
+    sim.ready_err = MYI2C_ERROR_TIMEOUT;
+    sim.bus_fault = 0;
+    sim.ready_calls = 0U;
+    sim.fault_after_writes = 0U;
     hi2c1.ErrorCode = 0U;
 }
 
@@ -115,11 +119,14 @@ uint32_t myI2C_GetError(const myI2C_HandleTypeDef *h) { return h->ErrorCode; }
 HAL_StatusTypeDef myI2C_IsDeviceReady(myI2C_HandleTypeDef *h, uint16_t a, uint32_t trials, uint32_t t)
 {
     (void)t;
+    sim.ready_calls++;
+    if (sim.bus_fault) { bus(1); h->ErrorCode = MYI2C_ERROR_BERR; return HAL_ERROR; }
     for (uint32_t i = 0; i < trials; ++i) {
         bus(1);
         if (a == DEV8 && !busy()) { h->ErrorCode = 0U; return HAL_OK; }
     }
-    return nack(h);
+    h->ErrorCode = sim.ready_err;
+    return HAL_ERROR;
 }
 
 HAL_StatusTypeDef myI2C_Master_Transmit(myI2C_HandleTypeDef *h, uint16_t a, uint8_t *p, uint16_t n, uint32_t t)
@@ -140,6 +147,7 @@ HAL_StatusTypeDef myI2C_Mem_Write(myI2C_HandleTypeDef *h, uint16_t a, uint16_t m
     if (a != DEV8) return nack(h);
     if (busy()) { sim.writes_while_busy++; return nack(h); }
     sim.mem_writes++;
+    if (sim.fault_after_writes != 0U && sim.mem_writes == sim.fault_after_writes) sim.bus_fault = 1;
     for (uint16_t i = 0; i < n; ++i) {   /* page rollover cua AT24C02 */
         sim.mem[(uint8_t)((m & ~7U) | ((m + i) & 7U))] = p[i];
     }

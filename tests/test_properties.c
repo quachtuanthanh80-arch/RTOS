@@ -135,9 +135,10 @@ static void prop_it_long_timeout(void)
  * khong ghi luc EEPROM ban, so lan ghi = so page toi thieu. Bug lien quan: ghi
  * 16 byte vuot page bi quay vong ghi de (FAQ bao cao 7.3).
  * ------------------------------------------------------------------------- */
-static int eeprom_case(uint8_t addr, uint16_t len, int null_data, uint32_t twr)
+static int eeprom_case(uint8_t addr, uint16_t len, int null_data, uint32_t twr, uint32_t ready_err)
 {
     sim_reset(23U, twr);
+    sim.ready_err = ready_err;
     uint8_t before[256], data[300];
     for (int i = 0; i < 256; ++i) sim.mem[i] = before[i] = (uint8_t)rnd(256);
     for (int i = 0; i < 300; ++i) data[i] = (uint8_t)rnd(256);
@@ -162,7 +163,7 @@ static void prop_eeprom(void)
 {
     int n = 0;
     for (int i = 0; i < 20000; ++i) {
-        if (!eeprom_case((uint8_t)rnd(256U), (uint16_t)rnd(262U), rnd(50U) == 0U, 1000U + rnd(4001U))) return;
+        if (!eeprom_case((uint8_t)rnd(256U), (uint16_t)rnd(262U), rnd(50U) == 0U, 1000U + rnd(4001U), MYI2C_ERROR_TIMEOUT)) return;
         ++n;
     }
     printf("PASS P2 EepromWrite dung voi %d kich ban ngau nhien\n", n);
@@ -175,6 +176,39 @@ static void prop_eeprom(void)
     printf("INFO P2 ghi ngay tho 16 byte tu 0x20: o 0x20 = %02X (mong A0) -> byte 0x28..0x2F ghi de len page 0x20\n",
            sim.mem[0x20]);
 }
+
+/* P2b: ket qua ghi khong phu thuoc ma loi NACK cua IsDeviceReady (AF hoac TIMEOUT). */
+static void prop_eeprom_nack_codes(void)
+{
+    const uint32_t codes[2] = { MYI2C_ERROR_AF, MYI2C_ERROR_TIMEOUT };
+    int n = 0;
+    for (int c = 0; c < 2; ++c) {
+        for (int i = 0; i < 5000; ++i) {
+            if (!eeprom_case((uint8_t)rnd(256U), (uint16_t)rnd(262U), rnd(50U) == 0U,
+                             1000U + rnd(4001U), codes[c])) return;
+            ++n;
+        }
+    }
+    printf("PASS P2b EepromWrite khong phu thuoc ma NACK (AF/TIMEOUT), %d kich ban\n", n);
+}
+
+/* P2c: loi bus that (BERR) -> dung ngay, khong hoi lai. */
+static int bus_fault_case(void)
+{
+    sim_reset(23U, 3000U);
+    sim.fault_after_writes = 1U;   /* Mem_Write dau tien xong -> bat bus_fault */
+    uint8_t d[8];
+    for (int i = 0; i < 8; ++i) d[i] = (uint8_t)(0x10 + i);
+    HAL_StatusTypeDef r = Demo_EepromWrite(0x20U, d, 8U);
+    CHECK(r == HAL_ERROR, "P2c: loi bus phai tra HAL_ERROR, nhan %d", r);
+    CHECK(sim.ready_calls == 1U, "P2c: IsDeviceReady bi goi %u lan, mong 1", sim.ready_calls);
+    CHECK(sim.mem_writes == 1U, "P2c: mem_writes = %u, mong 1", sim.mem_writes);
+    printf("PASS P2c loi bus (BERR) -> dung ngay: r=%d, ready_calls=%u, mem_writes=%u\n",
+           r, sim.ready_calls, sim.mem_writes);
+    return 1;
+}
+
+static void prop_eeprom_bus_fault(void) { (void)bus_fault_case(); }
 #endif
 
 /* ---------------------------------------------------------------------------
@@ -207,6 +241,8 @@ int main(void)
     prop_it_long_timeout();
 #ifndef BUILD_ORIGINAL
     prop_eeprom();
+    prop_eeprom_nack_codes();
+    prop_eeprom_bus_fault();
 #endif
     prop_baremetal();
     printf("== %s: %d tinh chat sai ==\n", NAME, failures);

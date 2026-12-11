@@ -26,6 +26,11 @@ typedef struct {
     /* bo dem de kiem tra tinh chat */
     uint32_t notify_gives, null_notify, waits, zero_tick_waits, premature_waits;
     uint32_t reinit, mem_writes, writes_while_busy, error_handler;
+    /* mo phong ma loi cua IsDeviceReady */
+    uint32_t ready_err;           /* ma loi khi IsDeviceReady bi NACK (mac dinh TIMEOUT) */
+    int bus_fault;                /* khac 0: IsDeviceReady tra HAL_ERROR + BERR */
+    uint32_t ready_calls;         /* dem loi goi IsDeviceReady */
+    uint32_t fault_after_writes;  /* 0 = tat; Mem_Write thanh cong thu N thi bat bus_fault */
 } Sim;
 
 extern Sim sim;

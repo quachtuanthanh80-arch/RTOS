@@ -23,7 +23,11 @@ typedef struct __myI2C_HandleTypeDef {
 #define I2C_FLAG_ARLO  I2C_ISR_ARLO
 #define I2C_FLAG_OVR   I2C_ISR_OVR
 #define MYI2C_ERROR_NONE          (0x00000000U)
+#define MYI2C_ERROR_BERR          (0x00000001U)
+#define MYI2C_ERROR_ARLO          (0x00000002U)
 #define MYI2C_ERROR_AF            (0x00000004U)
+#define MYI2C_ERROR_OVR           (0x00000008U)
+#define MYI2C_ERROR_TIMEOUT       (0x00000020U)
 #define MYI2C_ERROR_INVALID_PARAM (0x00000200U)
 HAL_StatusTypeDef myI2C_Init(myI2C_HandleTypeDef *hi2c);
 HAL_StatusTypeDef myI2C_DeInit(myI2C_HandleTypeDef *hi2c);

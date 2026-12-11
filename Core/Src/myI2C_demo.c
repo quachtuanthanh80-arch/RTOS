@@ -103,8 +103,10 @@ HAL_StatusTypeDef Demo_MemRead_IT_Wait(uint16_t mem_addr, uint8_t *buf,
  * Ghi EEPROM theo page + ACK polling
  * ------------------------------------------------------------------------- */
 
-/* AT24C02 tra NACK (AF) trong luc ghi noi (tWR <= 5 ms). Hoi lai khi loi la AF;
- * dung ngay neu gap loi bus that (BERR/ARLO/BUSY) de bao ve bus. */
+/* AT24C02 tra NACK trong luc ghi noi (tWR <= 5 ms). Thu vien co the bao NACK bang
+ * AF hoac TIMEOUT tuy phien ban, nen KHONG dua vao ma NACK: hoi lai voi moi
+ * HAL_ERROR tru khi gap loi bus that (BERR/ARLO/OVR); HAL_BUSY va loi bus thi
+ * dung ngay de bao ve bus. Het 2*tWR ma van NACK thi tra HAL_TIMEOUT. */
 static HAL_StatusTypeDef wait_write_done(void)
 {
     const uint8_t use_rtos = (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) ? 1U : 0U;
@@ -114,7 +116,7 @@ static HAL_StatusTypeDef wait_write_done(void)
         if (st == HAL_OK) {
             return HAL_OK;
         }
-        if ((myI2C_GetError(&hi2c1) & MYI2C_ERROR_AF) == 0U) {
+        if (st != HAL_ERROR || (myI2C_GetError(&hi2c1) & DEMO_I2C_BUS_FAULT) != 0U) {
             return st;
         }
         if (use_rtos != 0U) {

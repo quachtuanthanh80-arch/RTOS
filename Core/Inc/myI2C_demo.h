@@ -13,6 +13,8 @@
 #define DEMO_EEPROM_SIZE   256U   /* AT24C02: 2 Kbit */
 #define DEMO_EEPROM_PAGE   8U     /* page ghi 8 byte */
 #define DEMO_EEPROM_TWR_MS 5U     /* thoi gian ghi noi toi da (datasheet) */
+/* Ma loi bus that (khong phai NACK): gap la dung hoi lai ngay */
+#define DEMO_I2C_BUS_FAULT (MYI2C_ERROR_BERR | MYI2C_ERROR_ARLO | MYI2C_ERROR_OVR)
 
 /* Toc do bus: 100 = Standard-mode (mac dinh an toan, dung UM10204 va so do bao cao),
  * 400 = Fast-mode (chi bat sau khi do tr+tf tren mach; xem chung minh I3).

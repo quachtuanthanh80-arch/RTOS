@@ -5,7 +5,11 @@
 typedef struct { I2C_TypeDef *Instance; uint32_t ErrorCode; } myI2C_HandleTypeDef;
 #define I2C_MEMADD_SIZE_8BIT      1U
 #define I2C_ANALOGFILTER_ENABLE   0U
+#define MYI2C_ERROR_BERR          0x01U
+#define MYI2C_ERROR_ARLO          0x02U
 #define MYI2C_ERROR_AF            0x04U
+#define MYI2C_ERROR_OVR           0x08U
+#define MYI2C_ERROR_TIMEOUT       0x20U
 #define MYI2C_ERROR_INVALID_PARAM 0x200U
 HAL_StatusTypeDef myI2C_Init(myI2C_HandleTypeDef *h);
 HAL_StatusTypeDef myI2C_DeInit(myI2C_HandleTypeDef *h);
