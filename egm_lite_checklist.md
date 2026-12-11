@@ -1,3 +1,5 @@
+> Đã thay bằng docs/superpowers/plans/2026-12-11-demo-on-dinh.md
+
 # EGM Lite Checklist: myI2C v3, tối ưu an toàn + làm cứng kiểm thử
 
 Phạm vi: Phương án B trong [egm_lite_alternatives.md](egm_lite_alternatives.md). Chỉ sửa code nhóm.
