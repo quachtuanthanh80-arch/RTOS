@@ -15,11 +15,13 @@ Quyết định đã chốt: bảo vệ bằng thư viện `myI2C` = **ST HAL I2
 | Tên `MYI2C_ERROR_BERR/ARLO/OVR` trong `myI2C.h` thật | `[⚠️ UNVERIFIED]` | Đối chiếu trên file thật, sai thì sửa `DEMO_I2C_BUS_FAULT` trong `Core/Inc/myI2C_demo.h` |
 | Số dòng thư viện (~7 500), kích thước gói nộp (28.94 MB, 6.65 MB, 0.11 MB) | Không thuộc đợt này | Giữ nguyên nếu không đổi project |
 
-Số có thể trích thẳng vào báo cáo vì đến từ chạy kiểm thử PC (ghi rõ "trên PC/mô hình"): mutation `BAT 10/10`; `TESTCASE: TAT CA PASS`; I1–I5 như `README.md`.
+Số có thể trích thẳng vào báo cáo vì đến từ chạy kiểm thử PC (ghi rõ "trên PC/mô hình"): mutation `BAT 11/11`; `TESTCASE: TAT CA PASS`; I1–I5 như `README.md`.
 
 ---
 
 # PHẦN A. `BAO_CAO_MYI2C_v3.docx`
+
+Lưu ý đánh số: các mục **A.1–A.6 của tài liệu này** chỉ là số thứ tự trong bản đồ, **không** phải số Phụ lục của báo cáo. Khi nói tới Phụ lục báo cáo, tài liệu luôn ghi "Phụ lục A.x" (bảng đầy đủ ở mục A.6).
 
 ## A.1. Mục 4.9 "Xử lý lỗi và phục hồi bus trong thư viện"
 
@@ -27,11 +29,11 @@ Số có thể trích thẳng vào báo cáo vì đến từ chạy kiểm thử
 
 **Đề xuất:** giữ nguyên 4 đoạn về thư viện, thêm hai đoạn mới cuối mục:
 
-> **Hai lớp phục hồi, đừng nhầm.** (1) *Thư viện* (ST HAL đổi tên) chỉ phục hồi ở mức thiết bị ngoại vi: khi lỗi, nó xóa cờ, đưa `State` về READY, và với timeout `Demo_MemRead_IT_Wait` của nhóm gọi `myI2C_DeInit` rồi `myI2C_Init` (reinit). Thư viện **không** điều khiển chân PB8/PB9 khi slave giữ SDA ở mức 0. (2) *Nhóm tự viết* `Demo_BusRecover()` (`myI2C_demo.c`): chuyển PB8 (SCL) và PB9 (SDA) sang GPIO **chỉ open-drain** (ODR = 1 trước khi đổi chế độ, không bao giờ đẩy mức 1 lên bus), phát tối đa **9 xung SCL** (dừng sớm khi SDA lên 1), rồi phát **STOP**; trả `HAL_ERROR` nếu SCL bị giữ thấp hoặc bus vẫn kẹt. Hàm được gọi ở ba chỗ: lúc khởi động trước `MyI2C1_Init()`, trong nhánh timeout của `Demo_MemRead_IT_Wait` (sau `myI2C_DeInit`, trước `myI2C_Init`), và trước lần thử lại duy nhất của pha Bare-metal.
+> **Hai lớp phục hồi, đừng nhầm.** (1) *Thư viện* (ST HAL đổi tên) chỉ phục hồi ở mức thiết bị ngoại vi: khi lỗi, nó xóa cờ, đưa `State` về READY, và với timeout `Demo_MemRead_IT_Wait` của nhóm gọi `myI2C_DeInit` rồi `myI2C_Init` (reinit). Thư viện **không** điều khiển chân PB8/PB9 khi slave giữ SDA ở mức 0. (2) *Nhóm tự viết* `Demo_BusRecover()` (`myI2C_demo.c`): chuyển PB8 (SCL) và PB9 (SDA) sang GPIO **chỉ open-drain** (ODR = 1 trước khi đổi chế độ, không bao giờ đẩy mức 1 lên bus), rồi lặp **tối đa 5 vòng** (`DEMO_BUS_RECOVER_ROUNDS`), mỗi vòng phát tối đa **9 xung SCL** (dừng sớm khi SDA lên 1) rồi phát **STOP**. Phải lặp vì nếu EEPROM bị ngắt lúc đang **gửi** byte, nó đổi bit ở cạnh xuống SCL đầu tiên của chuỗi STOP; gặp bit 0 thì STOP hỏng. Hàm trả `HAL_OK` ngay khi sau một STOP đọc được SCL = SDA = 1, trả `HAL_ERROR` ngay nếu SCL bị giữ thấp, hoặc sau 5 vòng mà SDA vẫn 0. Hàm được gọi ở ba chỗ: lúc khởi động trước `MyI2C1_Init()`, trong nhánh timeout của `Demo_MemRead_IT_Wait` (sau `myI2C_DeInit`, trước `myI2C_Init`), và trước lần thử lại duy nhất của pha Bare-metal. Chỉ chỗ gọi trong `Demo_MemRead_IT_Wait` được test PC chạy thật; chỗ gọi lúc khởi động và lần thử lại nằm trong `main`, chỉ được kiểm bằng biên dịch `-Werror` và trên mạch (`main` không chạy trên PC).
 >
-> **Vì sao `wait_write_done` xét lỗi bus thay vì `AF`.** Khi AT24C02 đang ghi nội (tWR ≤ 5 ms) nó không ACK, nhưng thư viện có thể báo NACK này là `MYI2C_ERROR_AF` hoặc là `TIMEOUT` tùy đường đi trong code. Nếu hỏi lại chỉ khi thấy `AF` thì có thể thoát sớm và ghi hỏng. Cách của nhóm: hỏi lại với mọi `HAL_ERROR` **không** kèm `BERR | ARLO | OVR` (`DEMO_I2C_BUS_FAULT`); thấy lỗi bus thật hoặc `HAL_BUSY` thì dừng ngay để không spam bus hỏng; hết `2 × tWR` thì trả `HAL_TIMEOUT`.
+> **Vì sao `wait_write_done` xét lỗi bus thay vì `AF`.** Khi AT24C02 đang ghi nội (tWR ≤ 5 ms) nó không ACK, nhưng thư viện có thể báo NACK này là `MYI2C_ERROR_AF` hoặc là `TIMEOUT` tùy đường đi trong code. Nếu hỏi lại chỉ khi thấy `AF` thì có thể thoát sớm và ghi hỏng. Cách của nhóm: hỏi lại với mọi `HAL_ERROR` **không** kèm `BERR | ARLO | OVR` (`DEMO_I2C_BUS_FAULT`); thấy `HAL_BUSY` hoặc mã lỗi bus thì dừng ngay để không spam bus hỏng; hết `2 × tWR` thì trả `HAL_TIMEOUT`. Nhánh lỗi bus là **phòng ngừa**, chưa từng xảy ra trên mạch: `[⚠️ UNVERIFIED]` đối chiếu `myI2C.c` thật, nhiều khả năng `IsDeviceReady` không bao giờ báo `BERR/ARLO/OVR` khi hỏi.
 
-**Nguồn:** `Core/Src/myI2C_demo.c` (`Demo_BusRecover`, `wait_write_done`, nhánh `it_done == 0U`); `Core/Inc/myI2C_demo.h` (`DEMO_I2C_BUS_FAULT`, `DEMO_BUS_SCL/SDA_PIN`); `Core/Src/main_user_code.c.txt` (USER CODE 2). Test: P2b, P2c, P4 trong `tests/test_properties.c`; mutant `bo_bus_fault_wait_write`, `bo_bus_recover_khi_timeout`, `bus_recover_bo_stop`, `bo_deinit_khi_timeout`.
+**Nguồn:** `Core/Src/myI2C_demo.c` (`Demo_BusRecover`, `wait_write_done`, nhánh `it_done == 0U`); `Core/Inc/myI2C_demo.h` (`DEMO_I2C_BUS_FAULT`, `DEMO_BUS_SCL/SDA_PIN`); `Core/Src/main_user_code.c.txt` (USER CODE 2). Test: P2b, P2c, P4, P4b trong `tests/test_properties.c`; mutant `bo_bus_fault_wait_write`, `bo_bus_recover_khi_timeout`, `bus_recover_bo_stop`, `bus_recover_1_vong`, `bo_deinit_khi_timeout`.
 
 ## A.2. Mục 5.1 "Test Case pha Bare-Metal (myI2C_demo.c)"
 
@@ -49,6 +51,8 @@ Số có thể trích thẳng vào báo cáo vì đến từ chạy kiểm thử
 Thêm một đoạn sau bảng:
 
 > **Bước khởi động (không đánh số TC).** Trước pha Bare-metal, `main` gọi `Demo_BusRecover()` để gỡ bus nếu slave đang giữ SDA ở mức 0 (ví dụ vừa bấm reset giữa lúc đọc). Nếu `Demo_RunBareMetal()` trả `pass != 1`, firmware in báo cáo lần 1, gọi `myI2C_DeInit` + `Demo_BusRecover` + `MyI2C1_Init` rồi chạy lại **đúng 1 lần**; lần hai vẫn FAIL mới dừng và nháy LED.
+>
+> *(Ghi chú cho nhóm, không chép vào báo cáo: lời gọi lúc khởi động và lần thử lại này nằm trong `main`, chỉ được kiểm bằng biên dịch `-Werror` và trên mạch; test PC không chạy `main`.)*
 
 Thêm cột/ghi chú TC-06: nhánh timeout của `Demo_MemRead_IT_Wait` cũng gọi `Demo_BusRecover` giữa `DeInit` và `Init`. Bổ sung TC-07: `Demo_MemRead_IT_Wait` chặn `buf == NULL`, `len == 0`, `mem_addr + len > 256` (trả `HAL_ERROR`, không phát xung).
 
@@ -63,9 +67,9 @@ Thêm cột/ghi chú TC-06: nhánh timeout của `Demo_MemRead_IT_Wait` cũng g�
 2. Lưu ý: dòng `received:` chỉ in **8** byte đầu (vòng `i < 8`) dù TC-04 đọc 9 byte; byte `0xA5` tại 0x28 được kiểm trong `pass` nhưng không in. Hoặc ghi chú câu này, hoặc sửa `i < 9` trong `main_user_code.c.txt` rồi đo lại.
 3. Thêm mục con **6.1b "Thử bấm reset"**:
 
-> Bấm nút RESET khoảng 20 lần liên tiếp, trong đó có những lần bấm đúng lúc kịch bản B đang đọc EEPROM. Quan sát log UART: lần nào cũng phải ra `Bare-metal PASS`. Kết quả: `__/20` lần PASS; số lần phải thử lại (thấy dòng `Bare-metal FAIL lan 1 -> go bus...`): `__`; số lần phải rút nguồn: `0` (kỳ vọng). Có thể chụp SDA/SCL trên Logic 2 ở lần reset giữa lúc đọc để thấy chuỗi 9 xung + STOP.
+> Bấm nút RESET khoảng 20 lần liên tiếp, trong đó có những lần bấm đúng lúc kịch bản B đang đọc EEPROM. Quan sát log UART: lần nào cũng phải ra `Bare-metal PASS`. Kết quả: `__/20` lần PASS; số lần phải thử lại (thấy dòng `Bare-metal FAIL lan 1 -> go bus...`): `__`; số lần phải rút nguồn: `0` (kỳ vọng). Có thể chụp SDA/SCL trên Logic 2 ở lần reset giữa lúc đọc để thấy chuỗi xung SCL + STOP (có thể lặp vài vòng nếu EEPROM đang gửi byte).
 
-**Nguồn:** `Core/Src/main_user_code.c.txt`; `tests/test_testcases.c` TC-N6 (mô phỏng PC cho "bus kẹt lúc khởi động"). Phần `__/20` **chỉ điền được từ mạch**.
+**Nguồn:** `Core/Src/main_user_code.c.txt`; `tests/test_testcases.c` TC-N6: trên mock, slave giữ SDA thêm 5 xung; mock `myI2C` trả `HAL_BUSY` khi SDA/SCL ở 0, nên **không** gỡ bus thì `Demo_RunBareMetal()` hỏng, gọi `Demo_BusRecover()` trước (đúng 5 xung + 1 STOP) thì PASS. TC-N6 tự gọi hai hàm này, **không** chạy `main`; trình tự trong `main` chỉ kiểm bằng `-Werror` và trên mạch. Phần `__/20` **chỉ điền được từ mạch**.
 
 ## A.4. Mục 7.1 "Đánh giá chung" và 7.2 "Hạn chế và hướng phát triển"
 
@@ -73,19 +77,19 @@ Thêm cột/ghi chú TC-06: nhánh timeout của `Demo_MemRead_IT_Wait` cũng g�
 
 **Đề xuất thêm gạch thứ tư (7.1):**
 
-> **Kiểm thử trên PC làm bằng chứng bổ sung.** Phần code nhóm tự viết được kiểm bằng bộ test chạy trên PC với mock `myI2C`, EEPROM ảo và FreeRTOS ảo: property test P1–P4 (20 000 kịch bản ngẫu nhiên cho `Demo_MemRead_IT_Wait` và `Demo_EepromWrite`, cộng các ca biên); mutation test 10 đột biến, bắt được **10/10** (lần chạy đầu bắt 8/10, hai đột biến sống sót dẫn tới bổ sung P1d/P1e); kiểm các testcase của slide (TC-N1…N6, TC-B PASS); và chứng minh bất biến I1 (chia page, vét cạn 32 896 cặp), I2 (`Demo_MsToTicks`, vét cạn 2³² giá trị, có phản ví dụ `pdMS_TO_TICKS(4294968) = 0`), I3 (TIMINGR, có điều kiện), I4/I5 (lập lịch, mô hình). Biên dịch chéo `arm-none-eabi-gcc -Werror` cho 4 kịch bản × 2 tốc độ bus.
+> **Kiểm thử trên PC làm bằng chứng bổ sung.** Phần code nhóm tự viết được kiểm bằng bộ test chạy trên PC với mock `myI2C`, EEPROM ảo và FreeRTOS ảo: property test P1–P4b (20 000 kịch bản ngẫu nhiên cho `Demo_MemRead_IT_Wait` và `Demo_EepromWrite`, cộng các ca biên; P4b duyệt 256 giá trị byte × 8 vị trí bit cho gỡ bus khi EEPROM đang gửi); mutation test 11 đột biến, bắt được **11/11** (lần chạy đầu bắt 8/10, hai đột biến sống sót dẫn tới bổ sung P1d/P1e); kiểm các testcase của slide (TC-N1…N6, TC-B PASS); và chứng minh bất biến I1 (chia page, vét cạn 32 896 cặp), I2 (`Demo_MsToTicks`, vét cạn 2³² giá trị, có phản ví dụ `pdMS_TO_TICKS(4294968) = 0`), I3 (TIMINGR, có điều kiện), I4/I5 (lập lịch, mô hình). Biên dịch chéo `arm-none-eabi-gcc -Werror` cho 4 kịch bản × 2 tốc độ bus.
 
 **Hiện tại 7.2 (Hạn chế):** "...Chưa có hàm phục hồi bus bằng 9 xung SCL khi slave treo SDA ở mức thấp. Ghi EEPROM mới làm từng byte; ghi nhiều byte phải tự chia theo page 8 byte của AT24C02."
 
 **Đề xuất (Hạn chế), thay hai câu trên bằng:**
 
-> Đã có `Demo_BusRecover` (9 xung SCL + STOP, chỉ open-drain) và ghi EEPROM theo page (`Demo_EepromWrite`). Hạn chế còn lại của phần kiểm thử: (a) FreeRTOS chạy thật (đa luồng, ngắt xen giữa câu lệnh) **không** chạy được trên PC, chỉ kiểm biên dịch `-Werror` và mô hình lập lịch I4/I5; (b) cấu hình CubeMX/NVIC (ưu tiên `I2C1_IRQn ≥ configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY`, stack `StartDefaultTask ≥ 256 words`, `I2C1SEL` = 16 MHz) phải kiểm trên mạch; (c) P4 chỉ kiểm logic gỡ bus trên GPIO mô phỏng, không kiểm thời gian xung hay slave thật nhả SDA; (d) `DEMO_I2C_BUS_FAULT` phụ thuộc đúng tên macro `MYI2C_ERROR_BERR/ARLO/OVR` trong `myI2C.h`.
+> Đã có `Demo_BusRecover` (tối đa 5 vòng, mỗi vòng ≤ 9 xung SCL + STOP, chỉ open-drain) và ghi EEPROM theo page (`Demo_EepromWrite`). Hạn chế còn lại của phần kiểm thử: (a) FreeRTOS chạy thật (đa luồng, ngắt xen giữa câu lệnh) **không** chạy được trên PC, chỉ kiểm biên dịch `-Werror` và mô hình lập lịch I4/I5; (b) cấu hình CubeMX/NVIC (ưu tiên `I2C1_IRQn ≥ configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY`, stack `StartDefaultTask ≥ 256 words`, `I2C1SEL` = 16 MHz) phải kiểm trên mạch; (c) P4/P4b chỉ kiểm logic gỡ bus trên GPIO mô phỏng, không kiểm thời gian xung hay AT24C02 thật nhả SDA; lời gọi gỡ bus lúc khởi động và lần thử lại Bare-metal trong `main` chỉ kiểm bằng biên dịch và trên mạch; (d) `DEMO_I2C_BUS_FAULT` phụ thuộc đúng tên macro `MYI2C_ERROR_BERR/ARLO/OVR` trong `myI2C.h`.
 
 **Hiện tại 7.2 (Hướng phát triển):** "...viết hàm bus recovery (chuyển PB8 sang GPIO, phát 9 xung, phát STOP rồi myI2C_Init lại);..."
 
 **Đề xuất:** bỏ cụm "viết hàm bus recovery ..." (đã làm); thay bằng "đưa `Demo_BusRecover` vào thành API của thư viện bọc; thêm watchdog và kiểm tra stack (phương án C trong thiết kế, chưa làm vì phải đổi CubeMX)".
 
-**Nguồn:** `README.md` mục 3 (property, mutation, testcase), mục 4 (I1–I5); `docs/superpowers/specs/2026-12-11-demo-on-dinh-design.md` (phương án A/B/C); kết quả `python tests\run_tests.py` ngày 2026-12-11: `TAT CA DUNG KY VONG`, `BAT 10/10`.
+**Nguồn:** `README.md` mục 3 (property, mutation, testcase), mục 4 (I1–I5); `docs/superpowers/specs/2026-12-11-demo-on-dinh-design.md` (phương án A/B/C); kết quả `python tests\run_tests.py` ngày 2026-12-11: `TAT CA DUNG KY VONG`, `BAT 11/11`.
 
 ## A.5. Mục 7.3 "Câu hỏi vấn đáp thường gặp"
 
@@ -93,21 +97,23 @@ Thêm cột/ghi chú TC-06: nhánh timeout của `Demo_MemRead_IT_Wait` cũng g�
 
 **Đề xuất thêm hai câu hỏi:**
 
-> **Nếu bấm reset giữa lúc đọc thì sao?** AT24C02 có thể đang giữ SDA ở mức 0 giữa một byte, khiến bus kẹt. Lúc khởi động firmware gọi `Demo_BusRecover()` (tối đa 9 xung SCL rồi STOP, chỉ open-drain) trước khi khởi tạo I2C1; nếu pha Bare-metal vẫn FAIL, nó gỡ bus và chạy lại đúng 1 lần. Nhờ vậy bấm reset bất cứ lúc nào vẫn ra `Bare-metal PASS` mà không cần rút nguồn. (Đã thử `__/20` lần trên mạch.)
+> **Nếu bấm reset giữa lúc đọc thì sao?** AT24C02 có thể đang giữ SDA ở mức 0 giữa một byte, khiến bus kẹt. Lúc khởi động firmware gọi `Demo_BusRecover()` (tối đa 5 vòng, mỗi vòng ≤ 9 xung SCL + STOP, chỉ open-drain) trước khi khởi tạo I2C1; nếu pha Bare-metal vẫn FAIL, nó gỡ bus và chạy lại đúng 1 lần. Nhờ vậy bấm reset bất cứ lúc nào vẫn ra `Bare-metal PASS` mà không cần rút nguồn. (Đã thử `__/20` lần trên mạch.)
 >
 > **Vì sao không dùng 400 kHz?** Mặc định 100 kHz (`TIMINGR = 0x30420F13`) đạt chuẩn UM10204 về `tLOW/tHIGH` danh định và an toàn cho module AT24C02 3.3 V dùng điện trở kéo lên thông dụng. Chế độ 400 kHz (`0x10320309`) chỉ đạt `tLOW = 1.25 µs` và `tHIGH = 0.50 µs`, thấp hơn mức tối thiểu 1.3 µs và 0.6 µs của chuẩn, chỉ qua được nhờ độ trễ đồng bộ `tSYNC ≥ 175 ns`, và vượt 400 kHz nếu `tr + tf < 400 ns`. Vì vậy nhóm chọn 100 kHz làm mặc định, chỉ bật 400 kHz (`-DDEMO_SPEED_400`) sau khi đo `tr + tf` trên mạch và đo lại toàn bộ kịch bản A–D.
 
 **Nguồn:** `tests/prove_invariants.c` I3 (output: `COND`/`COUNTEREXAMPLE I3 400 kHz ...`); `Core/Inc/myI2C_demo.h`; `README.md` mục 1 và 4.
 
-## A.6. Phụ lục A.4, A.5, A.6 (thay bằng code mới)
+## A.6. Phụ lục A.1–A.8 (thay bằng code mới)
+
+Số Phụ lục theo đúng tiêu đề trong `BAO_CAO_MYI2C_v3.docx`: A.1 thư viện; A.2 `stm32g0xx_it.c` (USER CODE); A.3 `stm32g0xx_hal_msp.c` (USER CODE 1) + `stm32g0xx_hal_conf.h`; A.4 `main.c`; A.5 `myI2C_demo.h`; A.6 `myI2C_demo.c`; A.7 `myI2C_rtos_demo.h`; A.8 `myI2C_rtos_demo.c`.
 
 | Phụ lục | Hiện tại (đầu mục) | Thay bằng | Điểm khác chính |
 |---|---|---|---|
 | A.4 `main.c` | "USER CODE BEGIN 2 ... if (HAL_RCC_GetPCLK1Freq() != 16000000UL)" | Toàn bộ `Core/Src/main_user_code.c.txt` | Kiểm `HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_I2C1)`; `Demo_BusRecover()` trước `MyI2C1_Init()`; thử lại Bare-metal 1 lần; thêm `uart_print`/`print_demo_report`/`print_task_stat_line` (critical section chống torn read) |
-| A.5 `myI2C_demo.h` | "Core/Inc/myI2C_demo.h" (bản cũ) | `Core/Inc/myI2C_demo.h` | `Demo_EepromChunk`, `Demo_MsToTicks`, `DEMO_I2C_BUS_FAULT`, `DEMO_BUS_SCL/SDA_PIN`, khai báo `Demo_BusRecover`, `DEMO_I2C_TIMING_100/400` |
-| A.6 `myI2C_demo.c` | "it_finish(...) { if (hi2c->Instance != I2C1) {" | `Core/Src/myI2C_demo.c` | `it_done` (chỉ nhận kết quả đầu), chặn tham số, dọn notification, khóa `I2C1_IRQn`, `Demo_BusRecover`, `wait_write_done`, `Demo_EepromWrite` |
+| A.5 `myI2C_demo.h` | "Core/Inc/myI2C_demo.h" (bản cũ) | `Core/Inc/myI2C_demo.h` | `Demo_EepromChunk`, `Demo_MsToTicks`, `DEMO_I2C_BUS_FAULT`, `DEMO_BUS_SCL/SDA_PIN`, `DEMO_BUS_RECOVER_ROUNDS`, khai báo `Demo_BusRecover`, `DEMO_I2C_TIMING_100/400` |
+| A.6 `myI2C_demo.c` | "it_finish(...) { if (hi2c->Instance != I2C1) {" | `Core/Src/myI2C_demo.c` | `it_done` (chỉ nhận kết quả đầu), chặn tham số, dọn notification, khóa `I2C1_IRQn`, `Demo_BusRecover` (tối đa 5 vòng), `wait_write_done`, `Demo_EepromWrite` |
 
-Các phụ lục A.2 (`stm32g0xx_it.c`), A.7 (`myI2C_rtos_demo.h`), A.8 (`myI2C_rtos_demo.c`) cũng cần thay bằng bản mới (`extern myI2C_HandleTypeDef hi2c1;`, guard `MYI2C_ACTIVE_SCENARIO_OVERRIDE`, kiểm `configTICK_RATE_HZ`); xem `README.md` mục "Những gì phải sửa trong báo cáo". Số dòng code nhóm trong mục 4.10 (nếu có) cập nhật theo bảng đếm ở `README.md` mục 2 (`.c`: 400, `.c + .h`: 495).
+Phụ lục A.1 (thư viện) giữ nguyên. Phụ lục A.2 (`stm32g0xx_it.c`, thêm `extern myI2C_HandleTypeDef hi2c1;`), A.7 (`myI2C_rtos_demo.h`, guard `MYI2C_ACTIVE_SCENARIO_OVERRIDE`), A.8 (`myI2C_rtos_demo.c`, kiểm `configTICK_RATE_HZ`) cũng cần thay bằng bản mới; Phụ lục A.3 (`stm32g0xx_hal_msp.c` USER CODE 1 + `stm32g0xx_hal_conf.h`) đối chiếu với `Core/Src/stm32g0xx_hal_msp_user_code.c.txt`. Xem `README.md` mục "Những gì phải sửa trong báo cáo". Số dòng code nhóm trong mục 4.10 (nếu có) cập nhật theo bảng đếm ở `README.md` mục 2 (`.c`: 407, `.c + .h`: 503).
 
 ---
 
@@ -125,7 +131,7 @@ Nguyên tắc: bảo vệ bằng **ST HAL đổi tên (v3)**. Mọi chỗ nói "
 
 **Hiện tại:** "✓ Tắt HAL I2C của ST — 100% thanh ghi I2C1 (100 kHz)"; "✓ Chạy ổn định hàng chục nghìn giao dịch (tx_err = 0)".
 
-**Đề xuất:** "✓ Đổi tên toàn bộ ST HAL I2C V1.6.3 → myI2C, tắt module gốc (100 kHz)"; thêm "✓ Bấm reset bất kỳ lúc nào vẫn Bare-metal PASS (tự gỡ bus 9 xung + STOP)" **chỉ khi đã thử trên mạch** (mục A.3). Giữ "hàng chục nghìn giao dịch" nếu đo lại cho kết quả tương đương.
+**Đề xuất:** "✓ Đổi tên toàn bộ ST HAL I2C V1.6.3 → myI2C, tắt module gốc (100 kHz)"; thêm "✓ Bấm reset bất kỳ lúc nào vẫn Bare-metal PASS (tự gỡ bus: xung SCL + STOP)" **chỉ khi đã thử trên mạch** (mục A.3). Giữ "hàng chục nghìn giao dịch" nếu đo lại cho kết quả tương đương.
 
 ## B.3. Slide 2 "Kiến trúc phân tầng 5 lớp"
 
@@ -151,7 +157,7 @@ Nguyên tắc: bảo vệ bằng **ST HAL đổi tên (v3)**. Mọi chỗ nói "
 | `HAL_I2C_IsDeviceReady` | `myI2C_IsDeviceReady` |
 | `HAL_I2C_Master_Transmit/Receive` | `myI2C_Master_Transmit/Receive` (+ `_IT`) |
 | `HAL_I2C_Mem_Write/Read` | `myI2C_Mem_Write/Read` (+ `_IT`) |
-| `HAL_I2C_EV/ER_IRQHandler` | `myI2C_EV/ER_IRQHandler`, gọi từ `I2C1_IRQHandler` |
+| `HAL_I2C_EV/ER_IRQHandler` | `myI2C_EV/ER_IRQHandler` `[⚠️ UNVERIFIED]` (đối chiếu tên trong `myI2C.h` thật), gọi từ `I2C1_IRQHandler` |
 | `I2C_HandleTypeDef`, `HAL_I2C_ERROR_*` | `myI2C_HandleTypeDef`, `MYI2C_ERROR_*` |
 
 Thêm dòng: "Chứng minh chỉ đổi tên: diff với file gốc ST chỉ khác comment `@file`, 1 dòng include, 2 dòng define; file .map không còn `HAL_I2C_*`." Hộp "KHÔNG ĐƯỢC ĐỔI TÊN" giữ nguyên (`I2C1_IRQHandler`, tên thanh ghi CMSIS). Quy trình 5 bước giữ nguyên.
@@ -171,7 +177,7 @@ Thêm dòng: "Chứng minh chỉ đổi tên: diff với file gốc ST chỉ kh�
 - "• Đọc lại **9 byte** bằng Repeated START, kiểm khớp cả 0x28"
 - "• Thử lỗi NACK địa chỉ trống (0x51) -> ErrorCode `AF` -> reinit/hồi phục bus -> gọi _IT đọc 0x5A"
 - "• Chặn tham số sai (NULL) -> `HAL_ERROR` + `MYI2C_ERROR_INVALID_PARAM` (0x200)"
-- Thêm: "• Khởi động: gỡ bus (9 xung + STOP) và thử lại Bare-metal 1 lần"
+- Thêm: "• Khởi động: gỡ bus (xung SCL + STOP, tối đa 5 vòng) và thử lại Bare-metal 1 lần"
 
 **Nguồn:** `Core/Src/myI2C_demo.c` (`Demo_RunBareMetal`); `tests/test_testcases.c` (TC-N1…N6, TC-B).
 
@@ -214,8 +220,8 @@ Giải mã mới (thay khối `last_isr`): "err=0x04 = `MYI2C_ERROR_AF` (NACK �
 **Hiện tại (Q&A):** Q1–Q4 (USART2, TIM6, Repeated START, Task_High vs Task_Low).
 
 **Đề xuất thêm hai câu** (nếu còn chỗ, hoặc thay bớt Q1):
-- "Q5: Bấm reset giữa lúc đọc có hỏng không? Không: lúc khởi động có `Demo_BusRecover` (9 xung SCL + STOP, open-drain), Bare-metal FAIL thì gỡ bus và chạy lại 1 lần."
-- "Q6: Vì sao 100 kHz mà không 400 kHz? Xem A.5: 400 kHz chỉ đạt chuẩn nhờ tSYNC, nên mặc định 100 kHz."
+- "Q5: Bấm reset giữa lúc đọc có hỏng không? Không: lúc khởi động có `Demo_BusRecover` (xung SCL + STOP, tối đa 5 vòng, open-drain), Bare-metal FAIL thì gỡ bus và chạy lại 1 lần."
+- "Q6: Vì sao 100 kHz mà không 400 kHz? Xem mục A.5 của tài liệu này (câu hỏi 400 kHz): 400 kHz chỉ đạt chuẩn nhờ tSYNC, nên mặc định 100 kHz."
 
 Sửa Q3 nếu trả lời "đọc 8 byte": đọc **9 byte**.
 
@@ -230,7 +236,7 @@ Sửa Q3 nếu trả lời "đọc 8 byte": đọc **9 byte**.
 
 **Đề xuất:**
 - Cấu trúc nộp: "`myI2C.c/.h` (và `myI2C_ex.c/.h`) là **ST HAL I2C V1.6.3 đổi tên**, không tính là code nhóm tự viết; phần nhóm tự viết: `myI2C_demo.c/.h`, `myI2C_rtos_demo.c/.h`, `myI2C_MspInit` trong `stm32g0xx_hal_msp.c`, các khối USER CODE của `main.c` và `stm32g0xx_it.c`". Thêm `tests/` và `verification/` (kiểm thử PC) nếu nộp kèm.
-- "Đạt được": "Đổi tên toàn bộ ST HAL I2C thành myI2C, tắt module gốc, chứng minh bằng diff/.map"; thêm "Demo ổn định: bấm reset bất kỳ lúc nào vẫn Bare-metal PASS (gỡ bus 9 xung + STOP, thử lại 1 lần); kiểm thử PC: property, mutation 10/10, chứng minh bất biến I1–I5".
+- "Đạt được": "Đổi tên toàn bộ ST HAL I2C thành myI2C, tắt module gốc, chứng minh bằng diff/.map"; thêm "Demo ổn định: bấm reset bất kỳ lúc nào vẫn Bare-metal PASS (gỡ bus xung SCL + STOP, thử lại 1 lần); kiểm thử PC: property, mutation 11/11, chứng minh bất biến I1–I5".
 - **Chuyển "GPIO Bus Recovery" từ Hướng phát triển sang Đạt được** (đã làm: `Demo_BusRecover`). Bỏ khỏi hướng phát triển; giữ ">255 byte, DMA, địa chỉ 10-bit". Thêm hướng phát triển: "watchdog và kiểm tra stack (phương án C)".
 
 **Nguồn:** `Core/Src/myI2C_demo.c`; `docs/superpowers/specs/2026-12-11-demo-on-dinh-design.md`; `README.md`.
