@@ -204,5 +204,35 @@ Báo cáo đề tài đi theo hướng "demo ổn định". Liệt kê cho mỗi
   - 7.1/7.2: kiểm thử trên PC (property, mutation 10/10, chứng minh I1–I5) làm bằng chứng; hạn chế còn lại (RTOS không chạy trên PC, NVIC/CubeMX).
   - 7.3: thêm câu hỏi "nếu bấm reset giữa lúc đọc thì sao?", "vì sao không dùng 400 kHz?".
   - Phụ lục A.4–A.6: thay bằng code mới.
-- [ ] **Step 2: `THUYET_TRINH_MYI2C.pptx`:** slide 5 (hệ thống testcase) thêm tầng "kiểm thử trên PC"; slide 6 thêm dòng gỡ bus/chạy lại; slide 10 (hướng dẫn demo) thêm "bấm reset bất kỳ lúc nào vẫn PASS".
+- [ ] **Step 2: `THUYET_TRINH_MYI2C.pptx`** (người dùng chốt: bảo vệ bằng **ST HAL đổi tên, v3**). Liệt kê mọi chỗ slide còn mô tả thư viện thanh ghi v2 và nội dung thay thế:
+  - footer "Thư viện HAL myI2C bằng thanh ghi" (mọi slide);
+  - slide 4: quy trình đổi tên ST HAL;
+  - slide 5/6/9: `MYI2C_BAD_ARG` → `HAL_ERROR` + `MYI2C_ERROR_INVALID_PARAM`; bỏ `last_isr`/`reset_peripheral()` → `ErrorCode` AF + reinit; "đọc 8 byte" → 9 byte (kiểm cả 0x28); dòng UART trên slide 6 lấy đúng định dạng `print_demo_report` v3;
+  - slide 10: file nộp (`myI2C.c/.h` là ST HAL đổi tên), chuyển "GPIO Bus Recovery" từ *hướng phát triển* sang *đã làm*, thêm "bấm reset bất kỳ lúc nào vẫn PASS".
 - [ ] **Step 3:** Ghi rõ số liệu nào **phải đo lại trên mạch** trước khi đưa vào báo cáo (P3 là số mô hình, không phải số đo).
+
+---
+
+### Task 8: Test theo testcase trên slide (chạy sau Task 5, trước Task 6)
+
+Người dùng yêu cầu: kiểm thử tập trung vào testcase trong `THUYET_TRINH_MYI2C.pptx` (slide 5–9), với thư viện **ST HAL đổi tên (v3)**.
+
+**Files:**
+- Create: `tests/test_testcases.c` (biên dịch cùng `tests/sim.c` + `Core/Src/myI2C_demo.c`, include `Core/Inc`)
+- Modify: `tests/run_tests.py` (thêm build/run `test_testcases`, `expect_ok=True`)
+
+**Interfaces:** Consumes `Demo_RunBareMetal`, `myI2C_demo` (`MyI2C_DemoReport`), `demo_eeprom_pattern`, `Demo_MemRead_IT_Wait`, `Demo_BusRecover`, mock `sim` (`mem`, `mem_writes`, `it_started`, `stuck_pulses`, `stop_seen`, `waits`, `zero_tick_waits`, `rtos`).
+
+Mỗi testcase là một hàm `static int tc_<ten>(void)` dùng macro `CHECK` như `test_properties.c`, in `PASS <ma> <mo ta slide>` hoặc `FAIL ...`. Exit ≠ 0 nếu có FAIL.
+
+- [ ] **Step 1: Viết test (TDD: mọi case phải PASS trên code hiện tại, trừ khi lộ lỗi thật; ghi lại nếu có).** Chuẩn bị chung: `sim_reset(90U, 5000U)` (100 kHz, tWR xấu nhất), rồi `Demo_RunBareMetal()` một lần cho N1–N5.
+  - `TC-N1` "Quét bus tìm đúng AT24C02 ở 0x50": `myI2C_demo.ack[0x50] == 1`, mọi địa chỉ khác trong `0x08..0x77` = 0, `probe_status == HAL_OK`.
+  - `TC-N2` "Ghi ACK polling 5A..DE (0x20..0x27) + A5 (0x28)": `memcmp(&sim.mem[0x20], demo_eeprom_pattern, 9) == 0`, `write_status == HAL_OK`, `sim.mem_writes == 2U`.
+  - `TC-N3` "Đọc lại bằng Repeated START, khớp dữ liệu": `read_status == HAL_OK`, `memcmp(myI2C_demo.received, demo_eeprom_pattern, 8) == 0`.
+  - `TC-N4` "NACK địa chỉ trống 0x51 → hồi phục bus, _IT đọc 0x5A": `absent_addr == 0x51`, `nack_status == HAL_ERROR`, `(nack_error_code & MYI2C_ERROR_AF) != 0`, `after_error_status == HAL_OK`.
+  - `TC-N5` "Chặn tham số sai (NULL)": `invalid_status == HAL_ERROR`, `(invalid_error_code & MYI2C_ERROR_INVALID_PARAM) != 0`, và `myI2C_demo.pass == 1`.
+  - `TC-N6` "Bus kẹt lúc khởi động (bấm reset giữa lúc đọc)": `sim_reset(90U, 5000U); sim.stuck_pulses = 5;` → `Demo_BusRecover() == HAL_OK`, `sim.stop_seen == 1`, rồi `Demo_RunBareMetal() == HAL_OK` và `pass == 1`.
+  - `TC-B` "Ngắt _IT: CPU được nhả trong lúc truyền (D8 nhấp nháy trong D7)": `sim_reset(90U, 3000U); sim.rtos = 1; sim.it_delay_us = 1000U; sim.deadline_us = sim.now_us + 10000U;` đọc `Demo_MemRead_IT_Wait(0x20U, buf, 8U, 10U)` → `HAL_OK`, `sim.waits >= 1`, `sim.zero_tick_waits == 0` (task ngủ, không quay vòng).
+  - `TC-A`, `TC-C`, `TC-D`: không chạy được trên PC (cần FreeRTOS thật). In `INFO TC-A/C/D: xem prove_invariants I4/I5 (mo hinh) + so do tren mach (slide 7-9)`; không tính là PASS.
+- [ ] **Step 2:** In thêm khối "UART giả lập" đúng định dạng `print_demo_report` của `main_user_code.c.txt` từ `myI2C_demo` (để đối chiếu slide 6): `Scan ACK addr: 0x50`, `probe=OK write=OK read=OK`, `received: 5A 12 34 56 78 9A BC DE`, `nack(0x51)=ERROR(err=0x..) after_err=OK invalid=ERROR(err=0x...) res=OK`, `RESULT: PASS (pass=1)`.
+- [ ] **Step 3:** Nối vào `run_tests.py`; chạy `python tests\run_tests.py` → `KET QUA: TAT CA DUNG KY VONG`, có đủ `PASS TC-N1..N6`, `PASS TC-B`.
