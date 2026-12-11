@@ -88,9 +88,24 @@ static void print_task_stat_line(const char *name, volatile const MyI2C_TaskStat
   {
     Error_Handler();
   }
+  /* Go bus (SDA bi slave giu thap sau reset) khi I2C1 chua so huu PB8/PB9 */
+  if (Demo_BusRecover() != HAL_OK)
+  {
+    uart_print("CANH BAO: bus I2C van ket (kiem tra day/pull-up)\r\n");
+  }
   MyI2C1_Init();
 
   demo_result = Demo_RunBareMetal();
+  if (myI2C_demo.pass != 1U)
+  {
+    /* In bao cao lan 1, go bus roi chay lai dung 1 lan */
+    print_demo_report(demo_result);
+    uart_print("Bare-metal FAIL lan 1 -> go bus, chay lai 1 lan...\r\n");
+    (void)myI2C_DeInit(&hi2c1);
+    (void)Demo_BusRecover();
+    MyI2C1_Init();
+    demo_result = Demo_RunBareMetal();
+  }
   /* Co the dat Breakpoint tai dong duoi de xem myI2C_demo */
   print_demo_report(demo_result);
   if (myI2C_demo.pass != 1U)
