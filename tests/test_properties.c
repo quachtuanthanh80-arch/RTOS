@@ -120,6 +120,30 @@ static void prop_it_wait(void)
     if (Demo_MemRead_IT_Wait(0xF7U, buf9, 9U, 10U) != HAL_OK) {
         ++failures; printf("  FAIL P1c ca bien hop le (0xF7, 9 byte) bi tu choi\n"); return;
     }
+    /* P1d: ISR goi 2 callback lien tiep (Rx xong roi Error, hoac nguoc lai): chi ket qua DAU TIEN
+     * duoc ghi nhan va chi notify 1 lan. */
+    for (int k = 0; k < 2; ++k) {
+        const HAL_StatusTypeDef kind = k ? HAL_ERROR : HAL_OK;
+        sim_reset(23U, 3000U); sim.rtos = 1;
+        sim.it_delay_us = 400U; sim.it_kind = kind; sim.it_double = 1;
+        sim.deadline_us = sim.now_us + 10000U;
+        HAL_StatusTypeDef rr = Demo_MemRead_IT_Wait(0x20U, &b, 1U, 10U);
+        if (rr != kind || sim.notify_gives != 1U) {
+            ++failures; printf("  FAIL P1d callback kep: ket qua %d (mong %d), notify_gives=%u (mong 1)\n",
+                               rr, kind, sim.notify_gives); return;
+        }
+    }
+    /* P1e: ISR hoan tat NGAY trong luc doc tick dau vao (truoc khi vao ulTaskNotifyTake):
+     * notification da giao phai bi don, khong de lai cho lan sau. */
+    for (uint64_t d = 0U; d <= 3U; ++d) {
+        sim_reset(23U, 3000U); sim.rtos = 1;
+        sim.it_delay_us = d; sim.deadline_us = sim.now_us + 10000U;
+        HAL_StatusTypeDef rr = Demo_MemRead_IT_Wait(0x20U, &b, 1U, 10U);
+        if (rr != HAL_OK || sim.notify != 0U) {
+            ++failures; printf("  FAIL P1e ISR den som (delay=%lluus): ket qua %d, ro ri notification %u\n",
+                               (unsigned long long)d, rr, sim.notify); return;
+        }
+    }
     sim.it_pending = 1; sim.it_never = 1;
     if (Demo_MemRead_IT_Wait(0x20U, &b, 1U, 10U) != HAL_BUSY) {
         ++failures; printf("  FAIL P1 khong tra ve HAL_BUSY khi bus dang ban\n"); return;

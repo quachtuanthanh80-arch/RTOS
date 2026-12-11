@@ -41,9 +41,11 @@ static void fire_isr(void)
             sim.it_dst[i] = sim.mem[(uint8_t)(sim.it_addr + i)];
         }
         myI2C_MemRxCpltCallback(&hi2c1);
+        if (sim.it_double) myI2C_ErrorCallback(&hi2c1);
     } else {
         hi2c1.ErrorCode = MYI2C_ERROR_AF;
         myI2C_ErrorCallback(&hi2c1);
+        if (sim.it_double) myI2C_MemRxCpltCallback(&hi2c1);
     }
 }
 

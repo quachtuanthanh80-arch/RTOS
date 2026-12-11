@@ -21,12 +21,14 @@ def build_run(name, inc, srcs, defs=(), expect_ok=True):
     print(f'>>> {name}: {"DUNG KY VONG" if ok else "SAI KY VONG"} (exit {rc})\n')
     return ok
 
-results = [
-    build_run('test_new', ROOT / 'Core/Inc', [T / 'sim.c', T / 'test_properties.c', ROOT / 'Core/Src/myI2C_demo.c']),
-    build_run('test_original', ROOT / 'original/Core/Inc',
-              [T / 'sim.c', T / 'test_properties.c', ROOT / 'original/Core/Src/myI2C_demo.c'],
-              ['-DBUILD_ORIGINAL'], expect_ok=False),
-    build_run('prove_invariants', ROOT / 'Core/Inc', [T / 'prove_invariants.c']),
-]
-print('KET QUA: TAT CA DUNG KY VONG' if all(results) else 'KET QUA: CO MUC SAI KY VONG')
-sys.exit(0 if all(results) else 1)
+if __name__ == '__main__':
+    results = [
+        build_run('test_new', ROOT / 'Core/Inc', [T / 'sim.c', T / 'test_properties.c', ROOT / 'Core/Src/myI2C_demo.c']),
+        build_run('test_original', ROOT / 'original/Core/Inc',
+                  [T / 'sim.c', T / 'test_properties.c', ROOT / 'original/Core/Src/myI2C_demo.c'],
+                  ['-DBUILD_ORIGINAL'], expect_ok=False),
+        build_run('prove_invariants', ROOT / 'Core/Inc', [T / 'prove_invariants.c']),
+        subprocess.run([sys.executable, str(T / 'mutation_test.py')]).returncode == 0,
+    ]
+    print('KET QUA: TAT CA DUNG KY VONG' if all(results) else 'KET QUA: CO MUC SAI KY VONG')
+    sys.exit(0 if all(results) else 1)

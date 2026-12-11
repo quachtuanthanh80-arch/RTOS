@@ -16,6 +16,7 @@ typedef struct {
     uint64_t it_due_us;
     uint64_t it_delay_us;
     HAL_StatusTypeDef it_kind;
+    int it_double;           /* khac 0: ISR goi them callback thu hai (kieu nguoc lai) ngay sau callback dau */
     uint8_t *it_dst;
     uint8_t it_addr;
     uint16_t it_len;
