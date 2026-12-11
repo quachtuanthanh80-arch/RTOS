@@ -77,9 +77,11 @@ HAL_StatusTypeDef Demo_MemRead_IT_Wait(uint16_t mem_addr, uint8_t *buf,
 
     if (it_done == 0U) {
         /* Tat ngat I2C1 truoc khi DeInit/Init de tranh dua tranh voi ISR;
-         * khoi phuc lai analog/digital filter. (Neu slave giu SDA=0 can phat 9 xung SCL.) */
+         * sau DeInit (I2C1 da nha PB8/PB9) giai phong bus neu slave giu SDA = 0
+         * (toi da 9 xung SCL + STOP), roi Init va khoi phuc analog/digital filter. */
         HAL_NVIC_DisableIRQ(I2C1_IRQn);
         (void)myI2C_DeInit(&hi2c1);
+        (void)Demo_BusRecover();
         if (myI2C_Init(&hi2c1) == HAL_OK) {
             (void)myI2CEx_ConfigAnalogFilter(&hi2c1, I2C_ANALOGFILTER_ENABLE);
             (void)myI2CEx_ConfigDigitalFilter(&hi2c1, 0U);
@@ -98,6 +100,61 @@ HAL_StatusTypeDef Demo_MemRead_IT_Wait(uint16_t mem_addr, uint8_t *buf,
     __DMB();
 #endif
     return it_result;
+}
+
+/* ---------------------------------------------------------------------------
+ * Giai phong bus: slave bi reset giua byte giu SDA = 0 -> phat xung SCL + STOP
+ * ------------------------------------------------------------------------- */
+#define DEMO_BUS_DELAY_LOOPS 100U   /* >= 5 us o 64 MHz, cham hon van an toan */
+#define DEMO_BUS_MAX_PULSES  9U     /* 8 bit du lieu + 1 bit ACK */
+
+static void bus_half_period(void)
+{
+    for (volatile uint32_t i = 0U; i < DEMO_BUS_DELAY_LOOPS; ++i) {
+    }
+}
+
+static GPIO_PinState bus_read(uint16_t pin) { return HAL_GPIO_ReadPin(GPIOB, pin); }
+static void bus_write(uint16_t pin, GPIO_PinState st) { HAL_GPIO_WritePin(GPIOB, pin, st); }
+
+HAL_StatusTypeDef Demo_BusRecover(void)
+{
+    GPIO_InitTypeDef gpio = {0};
+
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    /* Dat ODR = 1 TRUOC khi chuyen sang output de chan khong bi keo xuong luc doi che do. */
+    bus_write(DEMO_BUS_SCL_PIN | DEMO_BUS_SDA_PIN, GPIO_PIN_SET);
+    gpio.Pin = DEMO_BUS_SCL_PIN | DEMO_BUS_SDA_PIN;
+    gpio.Mode = GPIO_MODE_OUTPUT_OD;   /* CHI open-drain: khong bao gio day 1 len bus */
+    gpio.Pull = GPIO_NOPULL;           /* dien tro keo len co san tren mach */
+    gpio.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOB, &gpio);
+    bus_write(DEMO_BUS_SCL_PIN | DEMO_BUS_SDA_PIN, GPIO_PIN_SET);
+    bus_half_period();
+
+    /* Toi da 9 xung SCL, dung som khi slave nha SDA. */
+    for (uint32_t i = 0U; i < DEMO_BUS_MAX_PULSES && bus_read(DEMO_BUS_SDA_PIN) == GPIO_PIN_RESET; ++i) {
+        bus_write(DEMO_BUS_SCL_PIN, GPIO_PIN_RESET);
+        bus_half_period();
+        bus_write(DEMO_BUS_SCL_PIN, GPIO_PIN_SET);
+        bus_half_period();
+        if (bus_read(DEMO_BUS_SCL_PIN) == GPIO_PIN_RESET) {
+            return HAL_ERROR;          /* SCL bi giu thap (clock stretching vo han / chap) */
+        }
+    }
+
+    /* STOP: SDA 0 -> 1 trong luc SCL = 1. */
+    bus_write(DEMO_BUS_SCL_PIN, GPIO_PIN_RESET);
+    bus_half_period();
+    bus_write(DEMO_BUS_SDA_PIN, GPIO_PIN_RESET);
+    bus_half_period();
+    bus_write(DEMO_BUS_SCL_PIN, GPIO_PIN_SET);
+    bus_half_period();
+    bus_write(DEMO_BUS_SDA_PIN, GPIO_PIN_SET);
+    bus_half_period();
+
+    return (bus_read(DEMO_BUS_SCL_PIN) == GPIO_PIN_SET &&
+            bus_read(DEMO_BUS_SDA_PIN) == GPIO_PIN_SET) ? HAL_OK : HAL_ERROR;
 }
 
 /* ---------------------------------------------------------------------------

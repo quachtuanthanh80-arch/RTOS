@@ -60,6 +60,14 @@ static int it_case(int rtos, uint32_t stale, uint32_t timeout_ms, int never,
         CHECK(sim.reinit == 0U, "it: ket qua %d nhung van reinit", r);
     }
     if (r == HAL_OK) CHECK(memcmp(buf, &sim.mem[0x20], 8) == 0, "it: OK nhung du lieu sai");
+#ifndef BUILD_ORIGINAL
+    if (r == HAL_TIMEOUT) {
+        CHECK(sim.od_inits == 1U, "it: TIMEOUT nhung od_inits=%u (mong 1: giai phong bus)", sim.od_inits);
+    } else {
+        CHECK(sim.od_inits == 0U, "it: ket qua %d nhung van giai phong bus (od_inits=%u)", r, sim.od_inits);
+    }
+    CHECK(sim.pp_violation == 0U, "it: cau hinh push-pull tren PB8/PB9");
+#endif
     CHECK(sim.null_notify == 0U, "it: ISR notify task NULL");
     if (rtos) CHECK(sim.zero_tick_waits == 0U, "it: timeout=%u: task quay vong (ulTaskNotifyTake 0 tick)", timeout_ms);
 #ifndef BUILD_ORIGINAL
@@ -222,6 +230,54 @@ static int bus_fault_case(void)
 }
 
 static void prop_eeprom_bus_fault(void) { (void)bus_fault_case(); }
+
+/* ---------------------------------------------------------------------------
+ * P4 Demo_BusRecover: slave giu SDA=0 (reset giua byte) -> phat toi da 9 xung
+ * SCL (dung som khi SDA=1) roi STOP; chi dung open-drain; khong treo khi SCL bi
+ * giu thap hoac SDA chap vinh vien.
+ * ------------------------------------------------------------------------- */
+static int bus_recover_case(uint8_t k)
+{
+    sim_reset(90U, 3000U);
+    sim.stuck_pulses = k;
+    HAL_StatusTypeDef r = Demo_BusRecover();
+    CHECK(r == HAL_OK, "P4: stuck=%u -> %d, mong HAL_OK", k, r);
+    CHECK(sim.scl_pulses == k, "P4: stuck=%u: %u xung SCL, mong %u", k, sim.scl_pulses, k);
+    CHECK(sim.stop_seen == 1U, "P4: stuck=%u: stop_seen=%u, mong 1", k, sim.stop_seen);
+    CHECK(sim.pp_violation == 0U, "P4: stuck=%u: cau hinh push-pull tren PB8/PB9", k);
+    CHECK(sim.od_inits == 1U, "P4: stuck=%u: od_inits=%u, mong 1", k, sim.od_inits);
+    CHECK(HAL_GPIO_ReadPin(GPIOB, DEMO_BUS_SDA_PIN) == GPIO_PIN_SET &&
+          HAL_GPIO_ReadPin(GPIOB, DEMO_BUS_SCL_PIN) == GPIO_PIN_SET,
+          "P4: stuck=%u: bus chua ve SCL=SDA=1", k);
+    return 1;
+}
+
+static int bus_recover_fault_cases(void)
+{
+    sim_reset(90U, 3000U);
+    sim.stuck_pulses = 0xFFU;   /* SDA chap vinh vien */
+    HAL_StatusTypeDef r = Demo_BusRecover();
+    CHECK(r == HAL_ERROR, "P4 p4_bus_short: -> %d, mong HAL_ERROR", r);
+    CHECK(sim.scl_pulses == 9U, "P4 p4_bus_short: %u xung SCL, mong 9", sim.scl_pulses);
+    CHECK(sim.pp_violation == 0U, "P4 p4_bus_short: cau hinh push-pull");
+
+    sim_reset(90U, 3000U);
+    sim.scl_stuck = 1;          /* SCL bi giu thap: phai tra ve, khong treo */
+    sim.stuck_pulses = 3U;
+    r = Demo_BusRecover();
+    CHECK(r == HAL_ERROR, "P4 p4_scl_stuck: -> %d, mong HAL_ERROR", r);
+    CHECK(sim.pp_violation == 0U, "P4 p4_scl_stuck: cau hinh push-pull");
+    return 1;
+}
+
+static void prop_bus_recover(void)
+{
+    for (uint8_t k = 0U; k <= 9U; ++k) {
+        if (!bus_recover_case(k)) return;
+    }
+    if (!bus_recover_fault_cases()) return;
+    printf("PASS P4 BusRecover: SDA giu 0..9 xung -> dung so xung + 1 STOP; chap -> 9 xung + HAL_ERROR; SCL ket -> HAL_ERROR\n");
+}
 #endif
 
 /* ---------------------------------------------------------------------------
@@ -256,6 +312,7 @@ int main(void)
     prop_eeprom();
     prop_eeprom_nack_codes();
     prop_eeprom_bus_fault();
+    prop_bus_recover();
 #endif
     prop_baremetal();
     printf("== %s: %d tinh chat sai ==\n", NAME, failures);

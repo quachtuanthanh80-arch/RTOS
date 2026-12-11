@@ -31,6 +31,14 @@ typedef struct {
     int bus_fault;                /* khac 0: IsDeviceReady tra HAL_ERROR + BERR */
     uint32_t ready_calls;         /* dem loi goi IsDeviceReady */
     uint32_t fault_after_writes;  /* 0 = tat; Mem_Write thanh cong thu N thi bat bus_fault */
+    /* mo phong chan PB8 (SCL) / PB9 (SDA) cho Demo_BusRecover */
+    uint8_t stuck_pulses;         /* so xung SCL truoc khi slave nha SDA; 0xFF = chap vinh vien */
+    int scl_stuck;                /* khac 0: SCL luon doc 0 */
+    uint8_t scl_out, sda_out;     /* muc master xuat (1 = nha) */
+    uint32_t scl_pulses;          /* so xung SCL (canh len, master nha SDA) */
+    uint32_t stop_seen;           /* so lan SDA 0->1 trong luc SCL giu 1 */
+    uint32_t pp_violation;        /* HAL_GPIO_Init push-pull tren PB8/PB9 */
+    uint32_t od_inits;            /* HAL_GPIO_Init PB8/PB9 o che do OUTPUT_OD */
 } Sim;
 
 extern Sim sim;

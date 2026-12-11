@@ -5,6 +5,7 @@
 #include <string.h>
 
 I2C_TypeDef mock_i2c1;
+GPIO_TypeDef mock_gpiob;
 myI2C_HandleTypeDef hi2c1 = {&mock_i2c1, 0U};
 Sim sim;
 
@@ -21,6 +22,14 @@ void sim_reset(uint32_t byte_us, uint32_t twr_us)
     sim.bus_fault = 0;
     sim.ready_calls = 0U;
     sim.fault_after_writes = 0U;
+    sim.stuck_pulses = 0U;
+    sim.scl_stuck = 0;
+    sim.scl_out = 1U;   /* chan nha */
+    sim.sda_out = 1U;
+    sim.scl_pulses = 0U;
+    sim.stop_seen = 0U;
+    sim.pp_violation = 0U;
+    sim.od_inits = 0U;
     hi2c1.ErrorCode = 0U;
 }
 
@@ -58,6 +67,43 @@ void HAL_Delay(uint32_t ms) { sim_advance((uint64_t)(ms + 1U) * 1000U); }   /* H
 void HAL_NVIC_DisableIRQ(IRQn_Type IRQn) { (void)IRQn; }
 void HAL_NVIC_EnableIRQ(IRQn_Type IRQn) { (void)IRQn; }
 void Error_Handler(void) { sim.error_handler++; }
+
+/* GPIO PB8 (SCL) / PB9 (SDA), open-drain: doc = master nha AND khong bi keo xuong.
+ * Slave (AT24C02 bi reset giua byte) giu SDA = 0 cho den khi nhan du stuck_pulses
+ * xung SCL (canh len khi master nha SDA; canh len cua STOP khong tinh), 0xFF = chap vinh vien.
+ * STOP = SDA doc 0->1 trong luc SCL doc 1 truoc va sau (slave nha SDA o canh len SCL
+ * khong tinh la STOP). */
+static uint8_t scl_read(void) { return (uint8_t)(sim.scl_out && !sim.scl_stuck); }
+static uint8_t sda_read(void) { return (uint8_t)(sim.sda_out && sim.stuck_pulses == 0U); }
+
+void HAL_GPIO_Init(GPIO_TypeDef *GPIOx, GPIO_InitTypeDef *init)
+{
+    if (GPIOx != GPIOB || (init->Pin & (GPIO_PIN_8 | GPIO_PIN_9)) == 0U) return;
+    if (init->Mode == GPIO_MODE_OUTPUT_PP) sim.pp_violation++;
+    if (init->Mode == GPIO_MODE_OUTPUT_OD) sim.od_inits++;
+}
+
+void HAL_GPIO_WritePin(GPIO_TypeDef *GPIOx, uint16_t pin, GPIO_PinState st)
+{
+    if (GPIOx != GPIOB) return;
+    const uint8_t scl0 = scl_read(), sda0 = sda_read();
+    if (pin & GPIO_PIN_8) sim.scl_out = (uint8_t)(st == GPIO_PIN_SET);
+    if (pin & GPIO_PIN_9) sim.sda_out = (uint8_t)(st == GPIO_PIN_SET);
+    if (scl0 == 0U && scl_read() != 0U && sim.sda_out != 0U) {
+        sim.scl_pulses++;
+        if (sim.stuck_pulses != 0U && sim.stuck_pulses != 0xFFU) sim.stuck_pulses--;
+    }
+    if (scl0 != 0U && scl_read() != 0U && sda0 == 0U && sda_read() != 0U) sim.stop_seen++;
+}
+
+GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef *GPIOx, uint16_t pin)
+{
+    if (GPIOx != GPIOB) return GPIO_PIN_SET;
+    uint8_t v = 1U;
+    if (pin & GPIO_PIN_8) v = (uint8_t)(v & scl_read());
+    if (pin & GPIO_PIN_9) v = (uint8_t)(v & sda_read());
+    return v ? GPIO_PIN_SET : GPIO_PIN_RESET;
+}
 
 BaseType_t xTaskGetSchedulerState(void) { return sim.rtos ? taskSCHEDULER_RUNNING : taskSCHEDULER_NOT_STARTED; }
 TaskHandle_t xTaskGetCurrentTaskHandle(void) { return (TaskHandle_t)&sim; }

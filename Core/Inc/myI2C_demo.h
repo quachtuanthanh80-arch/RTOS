@@ -16,6 +16,10 @@
 /* Ma loi bus that (khong phai NACK): gap la dung hoi lai ngay */
 #define DEMO_I2C_BUS_FAULT (MYI2C_ERROR_BERR | MYI2C_ERROR_ARLO | MYI2C_ERROR_OVR)
 
+/* Chan I2C1 tren GPIOB (dung cho Demo_BusRecover): PB8 = SCL, PB9 = SDA. */
+#define DEMO_BUS_SCL_PIN   GPIO_PIN_8
+#define DEMO_BUS_SDA_PIN   GPIO_PIN_9
+
 /* Toc do bus: 100 = Standard-mode (mac dinh an toan, dung UM10204 va so do bao cao),
  * 400 = Fast-mode (chi bat sau khi do tr+tf tren mach; xem chung minh I3).
  * TIMINGR lay tu bang vi du RM0444 cho I2CCLK = 16 MHz. */
@@ -74,6 +78,13 @@ HAL_StatusTypeDef Demo_EepromWrite(uint8_t word_addr, const uint8_t *data, uint1
  * Nhieu task goi ham nay phai giu chung 1 Mutex (handle hi2c1 dung chung). */
 HAL_StatusTypeDef Demo_MemRead_IT_Wait(uint16_t mem_addr, uint8_t *buf,
                                        uint16_t len, uint32_t timeout_ms);
+
+/* Giai phong bus khi slave bi reset giua byte va giu SDA = 0: cau hinh PB8/PB9
+ * open-drain (khong bao gio push-pull), phat toi da 9 xung SCL (dung som khi
+ * SDA = 1) roi phat STOP. CHI goi khi I2C1 KHONG giu chan (sau myI2C_DeInit
+ * hoac truoc myI2C_Init); de lai 2 chan o OD output, da nha (muc 1) -
+ * myI2C_Init -> MspInit se cau hinh lai AF. HAL_OK neu cuoi cung SCL = SDA = 1. */
+HAL_StatusTypeDef Demo_BusRecover(void);
 
 /* ---- Ham thuan (khong dung phan cung), duoc test tren PC: tests/ ---------- */
 
